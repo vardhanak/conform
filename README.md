@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon.png" width="128" alt="Conform icon"></p>
+
 # Conform
 
 Reduce files to a size limit and convert them between formats, directly from Finder.

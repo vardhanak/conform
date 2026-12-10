@@ -59,6 +59,7 @@ enum Markdown {
     static func html(from markdown: String, baseDirectory: URL?, absoluteImages: Bool = true) throws -> String {
         let attributed = try parse(markdown, baseDirectory: absoluteImages ? baseDirectory : nil)
         let sink = HTMLSink()
+        sink.forPrint = absoluteImages
         walk(attributed, into: sink)
         return sink.out
             .replacingOccurrences(of: "<li><p>[ ] ", with: "<li class=\"task\"><p><input type=\"checkbox\" disabled> ")
@@ -68,6 +69,8 @@ enum Markdown {
 
     final class HTMLSink: Sink {
         var out = ""
+        /// When printing, remote and missing pictures are shown as their description instead.
+        var forPrint = false
 
         func open(_ t: Intent, next: Intent?, parent: Intent?, table: Intent?) {
             switch t.kind {
@@ -116,6 +119,12 @@ enum Markdown {
             if r.inline.contains(.lineBreak) { out += "<br>\n"; return }
             if r.inline.contains(.softBreak) { out += "\n"; return }
             if let img = r.imageURL {
+                let unavailable = !img.isFileURL || !FileManager.default.fileExists(atPath: img.path)
+                if forPrint && unavailable {
+                    let label = r.text.isEmpty ? img.lastPathComponent : r.text
+                    out += "<span class=\"missing-image\">[\(escape(label))]</span>"
+                    return
+                }
                 out += "<img src=\"\(escape(img.isFileURL && !img.path.hasPrefix("/") ? img.relativeString : img.absoluteString))\" alt=\"\(escape(r.text))\">"
                 return
             }
@@ -169,6 +178,7 @@ enum Markdown {
         th, td { border: 1px solid #d1d9e0; padding: 5px 11px; }
         th { background: #f6f8fa; font-weight: 600; }
         img { max-width: 100%; break-inside: avoid; }
+        .missing-image { color: #6e7781; font-style: italic; }
         hr { border: 0; border-top: 1px solid #d1d9e0; margin: 1.5em 0; }
         </style></head>
         <body>

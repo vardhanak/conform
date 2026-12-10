@@ -40,6 +40,14 @@ enum DocEngine {
             do { try viaPages(input, output); return "Converted with Pages." }
             catch { errors.append("Pages: \(error)") }
         }
+        if ["html", "htm"].contains(ext) && (engine == .auto || engine == .builtin) {
+            let tmp = try temporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            let raw = tmp.appendingPathComponent("raw.pdf")
+            try WebPrinter.printToPDF(input, readAccess: input.deletingLastPathComponent(), output: raw)
+            try finishWebPDF(raw, output)
+            return ""
+        }
         if ["docx", "doc"].contains(ext) && (engine == .auto || engine == .quicklook) {
             do { try viaQuickLook(input, output); return "" }
             catch { errors.append("Quick Look: \(error)") }
@@ -272,7 +280,7 @@ enum DocEngine {
     // MARK: Markdown
 
     static func markdownHTML(_ input: URL, absoluteImages: Bool = true) throws -> String {
-        let md = try String(contentsOf: input, encoding: .utf8)
+        let md = try readText(input)
         let body = try Markdown.html(from: md, baseDirectory: input.deletingLastPathComponent(), absoluteImages: absoluteImages)
         return Markdown.page(title: input.deletingPathExtension().lastPathComponent, body: body)
     }
@@ -315,7 +323,7 @@ enum DocEngine {
                                             "--resource-path", input.deletingLastPathComponent().path])
             if r.status == 0, FileManager.default.fileExists(atPath: output.path) { return "Converted with Pandoc." }
         }
-        let md = try String(contentsOf: input, encoding: .utf8)
+        let md = try readText(input)
         try DocxWriter.write(markdown: md, baseDirectory: input.deletingLastPathComponent(), to: output)
         return ""
     }
@@ -330,6 +338,7 @@ final class WebPrinter: NSObject, WKNavigationDelegate {
                            margins: NSEdgeInsets = NSEdgeInsets(top: 54, left: 54, bottom: 54, right: 54)) throws {
         let printer = WebPrinter()
         let config = WKWebViewConfiguration()
+        if let rules = offlineRules() { config.userContentController.add(rules) }
         let web = WKWebView(frame: NSRect(x: 0, y: 0, width: paper.width - margins.left - margins.right, height: paper.height), configuration: config)
         web.navigationDelegate = printer
         let window = NSWindow(contentRect: web.frame, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -376,6 +385,20 @@ final class WebPrinter: NSObject, WKNavigationDelegate {
             throw ConformError("The PDF could not be created.")
         }
         _ = window
+    }
+
+    /// A content rule that blocks anything not on this Mac, compiled once.
+    private static var cachedRules: WKContentRuleList?
+    static func offlineRules() -> WKContentRuleList? {
+        if let cachedRules { return cachedRules }
+        let json = #"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}}]"#
+        var done = false
+        WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "ConformOffline", encodedContentRuleList: json) { list, _ in
+            cachedRules = list
+            done = true
+        }
+        _ = spinRunLoop(timeout: 10) { done }
+        return cachedRules
     }
 
     var onDone: (() -> Void)?

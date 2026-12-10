@@ -5,17 +5,53 @@ enum UI {
     static func start() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        app.applicationIconImage = appIcon
         app.activate(ignoringOtherApps: true)
     }
 
+    static let appIcon: NSImage = {
+        let px = 512
+        guard let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return NSImage() }
+        IconArt.draw(in: ctx, size: CGFloat(px))
+        guard let cg = ctx.makeImage() else { return NSImage() }
+        return NSImage(cgImage: cg, size: NSSize(width: 256, height: 256))
+    }()
+
+    // MARK: Snapshots (development aid: renders each dialog to PNG instead of showing it)
+
+    /// The icon NSAlert falls back to; replaced with Conform's own.
+    private static let defaultIcon = NSAlert().icon
+
+    static var snapshotDir: URL?
+    private static var snapshotCount = 0
+
+    private static func snapshot(_ window: NSWindow, _ name: String) {
+        guard let dir = snapshotDir, let view = window.contentView?.superview ?? window.contentView else { return }
+        window.appearance = NSAppearance(named: .aqua)
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        snapshotCount += 1
+        let url = dir.appendingPathComponent(String(format: "%02d-%@.png", snapshotCount, name))
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
     private static func present(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        if alert.icon == nil || alert.icon === defaultIcon { alert.icon = appIcon }
+        if snapshotDir != nil {
+            alert.layout()
+            snapshot(alert.window, "alert")
+            return .alertSecondButtonReturn   // Cancel, Keep Both or Done: nothing is changed
+        }
         NSApp.activate(ignoringOtherApps: true)
         alert.window.level = .floating
         return alert.runModal()
     }
 
     private static func icon(for files: [URL]) -> NSImage {
-        guard let first = files.first else { return NSImage(named: NSImage.applicationIconName) ?? NSImage() }
+        guard files.count == 1, let first = files.first else { return appIcon }
         let image = NSWorkspace.shared.icon(forFile: first.path)
         image.size = NSSize(width: 64, height: 64)
         return image
@@ -41,6 +77,10 @@ enum UI {
         let grid = NSGridView(views: rows.map { label, control in
             let l = NSTextField(labelWithString: label)
             l.alignment = .right
+            if control is NSComboBox || control is NSPopUpButton {
+                control.translatesAutoresizingMaskIntoConstraints = false
+                control.widthAnchor.constraint(equalToConstant: 220).isActive = true
+            }
             return [l, control]
         })
         grid.column(at: 0).xPlacement = .trailing
@@ -132,6 +172,11 @@ enum UI {
             var rows: [(String, NSView)] = [("Format:", popup), ("Size limit:", box)]
             let combineCheck = NSButton(checkboxWithTitle: "Combine images into a single PDF", target: nil, action: nil)
             combineCheck.state = .on
+            let toggler = PopupAction { combineCheck.isEnabled = targets[popup.indexOfSelectedItem] == .pdf }
+            popup.target = toggler
+            popup.action = #selector(PopupAction.fire)
+            toggler.fire()
+            defer { withExtendedLifetime(toggler) {} }   // the popup holds its target weakly
             if imageCount > 1 && targets.contains(.pdf) { rows.append(("", combineCheck)) }
             a.accessoryView = form(rows)
             a.addButton(withTitle: "Convert")
@@ -152,6 +197,13 @@ enum UI {
             return ConvertChoice(target: target, limit: limit,
                                  combine: target == .pdf && imageCount > 1 && combineCheck.state == .on)
         }
+    }
+
+    /// Runs a closure when a control changes.
+    final class PopupAction: NSObject {
+        let body: () -> Void
+        init(_ body: @escaping () -> Void) { self.body = body }
+        @objc func fire() { body() }
     }
 
     /// Asks before overwriting, in the same terms Finder uses. Returns nil when the user stops.
@@ -206,7 +258,7 @@ enum UI {
             panel.contentView?.addSubview(text)
             panel.contentView?.addSubview(bar)
             panel.center()
-            panel.orderFrontRegardless()
+            if UI.snapshotDir == nil { panel.orderFrontRegardless() }
         }
 
         func update(_ verb: String, _ file: URL, index: Int) {
@@ -214,6 +266,7 @@ enum UI {
                 ? "\(verb) \(index + 1) of \(total): \(file.lastPathComponent)"
                 : "\(verb) “\(file.lastPathComponent)”…"
             if total > 1 { bar.doubleValue = Double(index) }
+            if UI.snapshotDir != nil { UI.snapshot(panel, "progress"); return }
             panel.display()
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }
@@ -242,7 +295,11 @@ enum UI {
             a.alertStyle = .warning
         }
 
-        var lines = results.map { results.count == 1 && $0.status == .failed ? $0.note : $0.summary }
+        var lines = results.map { r -> String in
+            guard results.count == 1 else { return r.summary }
+            let prefix = r.input.lastPathComponent + ": "
+            return r.summary.hasPrefix(prefix) ? String(r.summary.dropFirst(prefix.count)) : r.summary
+        }
         if lines.count > 12 { lines = Array(lines.prefix(12)) + ["And \(results.count - 12) more."] }
         a.informativeText = lines.joined(separator: "\n")
         if !made.isEmpty { a.addButton(withTitle: "Show in Finder") }

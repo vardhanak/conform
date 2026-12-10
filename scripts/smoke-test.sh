@@ -31,4 +31,19 @@ echo "ok    existing file protected"
 "$CF" convert "$T/notes.md" --to pdf --keep-both;     exists "$T/notes 2.pdf"
 # Same-format conversion is skipped rather than overwriting the original.
 "$CF" convert "$T/photo.jpg" --to jpeg | grep -q "Already a JPEG image" && echo "ok    same format skipped"
+
+# Error handling: damaged, empty and non-UTF-8 inputs give clear messages, never system errors.
+head -c 3000 /dev/urandom > "$T/damaged.pdf"; : > "$T/empty.jpg"; mkdir "$T/nothing"
+printf '# Caf\xe9\n' > "$T/latin1.md"
+msg=$("$CF" convert "$T/damaged.pdf" --to png 2>&1 || true)
+[[ "$msg" == *"could not be opened"* && "$msg" != *Error* && "$msg" != *CoreGraphics* ]] || { echo "FAIL: damaged PDF: $msg"; exit 1 }
+echo "ok    damaged PDF reported"
+msg=$("$CF" convert "$T/empty.jpg" --to png 2>&1 || true)
+[[ "$msg" == *"The file is empty."* ]] || { echo "FAIL: empty file: $msg"; exit 1 }
+echo "ok    empty file reported"
+msg=$("$CF" convert "$T/nothing" --to pdf 2>&1 || true)
+[[ "$msg" == *"No supported files were found."* ]] || { echo "FAIL: empty folder: $msg"; exit 1 }
+echo "ok    empty folder reported"
+"$CF" convert "$T/latin1.md" --to html;               exists "$T/latin1.html"
+grep -q "Café" "$T/latin1.html" && echo "ok    Latin-1 Markdown decoded"
 echo "All tests passed."

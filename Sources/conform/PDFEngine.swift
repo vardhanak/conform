@@ -6,7 +6,9 @@ import ImageIO
 
 enum PDFEngine {
     static func open(_ url: URL) throws -> PDFDocument {
-        guard let doc = PDFDocument(url: url) else { throw ConformError("This PDF could not be opened.") }
+        guard let doc = quietly({ PDFDocument(url: url) }) else {
+            throw ConformError("This PDF could not be opened. It may be damaged or not a PDF.")
+        }
         if doc.isLocked { throw ConformError("This PDF is password-protected. Remove the password and try again.") }
         return doc
     }

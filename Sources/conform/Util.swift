@@ -1,6 +1,6 @@
 import Foundation
 
-let conformVersion = "0.1.0"
+let conformVersion = "0.2.0"
 
 struct ConformError: Error, CustomStringConvertible {
     let description: String
@@ -79,8 +79,7 @@ func uniqueURL(_ url: URL) -> URL {
     let ext = url.pathExtension
     var n = 2
     while true {
-        var candidate = dir.appendingPathComponent("\(stem) \(n)")
-        if !ext.isEmpty { candidate = candidate.appendingPathExtension(ext) }
+        let candidate = dir.appendingPathComponent(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
         if !fm.fileExists(atPath: candidate.path) { return candidate }
         n += 1
     }
@@ -145,4 +144,64 @@ func runProcess(_ launchPath: String, _ args: [String], cwd: URL? = nil, timeout
     }
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     return (p.terminationStatus, String(data: data, encoding: .utf8) ?? "")
+}
+
+// MARK: - Errors and text
+
+/// A message fit to show the user: our own errors as written, system errors as macOS words them.
+func userMessage(_ error: Error) -> String {
+    if let e = error as? ConformError { return e.description }
+    let ns = error as NSError
+    if ns.domain == NSCocoaErrorDomain {
+        switch ns.code {
+        case NSFileReadCorruptFileError, NSFileReadUnknownError, 259:
+            return "The file could not be read. It may be damaged or in an unsupported format."
+        case NSFileWriteOutOfSpaceError:
+            return "There is not enough disk space to save the result."
+        case NSFileWriteNoPermissionError, NSFileWriteVolumeReadOnlyError:
+            return "Conform doesn't have permission to save files in this folder."
+        case NSFileReadNoPermissionError:
+            return "Conform doesn't have permission to read this file."
+        default: break
+        }
+    }
+    var text = ns.localizedDescription
+    if !text.hasSuffix(".") { text += "." }
+    return text
+}
+
+/// Reads a text file in UTF-8, or in the encoding it declares, or as Windows Latin-1.
+func readText(_ url: URL) throws -> String {
+    let data = try Data(contentsOf: url)
+    if let s = String(data: data, encoding: .utf8) { return s.hasPrefix("\u{FEFF}") ? String(s.dropFirst()) : s }
+    var used: String.Encoding = .utf8
+    if let s = try? String(contentsOf: url, usedEncoding: &used) { return s }
+    if let s = String(data: data, encoding: .windowsCP1252) { return s }
+    if let s = String(data: data, encoding: .isoLatin1) { return s }
+    throw ConformError("The text in this file could not be read.")
+}
+
+/// A file name that fits the 255-byte limit of macOS file systems, shortening the stem if needed.
+/// `suffix` (such as " (under 2 MB)") is always kept.
+func safeFileName(stem: String, suffix: String = "", ext: String) -> String {
+    let budget = 240   // leaves room for " 2", " 3"… when keeping both files
+    let tail = suffix + (ext.isEmpty ? "" : "." + ext)
+    var s = stem
+    while (s + tail).utf8.count > budget && !s.isEmpty { s.removeLast() }
+    return s.trimmingCharacters(in: .whitespaces) + tail
+}
+
+/// Runs `body` with standard error silenced, for system frameworks that log to it directly.
+func quietly<T>(_ body: () throws -> T) rethrows -> T {
+    if ProcessInfo.processInfo.environment["CONFORM_DEBUG"] != nil { return try body() }
+    fflush(stderr)
+    let saved = dup(2)
+    let devNull = Darwin.open("/dev/null", O_WRONLY)
+    if saved >= 0 && devNull >= 0 { dup2(devNull, 2) }
+    if devNull >= 0 { close(devNull) }
+    defer {
+        fflush(stderr)
+        if saved >= 0 { dup2(saved, 2); close(saved) }
+    }
+    return try body()
 }

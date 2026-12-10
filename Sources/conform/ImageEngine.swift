@@ -76,13 +76,21 @@ enum ImageEngine {
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(w, h, 1),
+            kCGImageSourceThumbnailMaxPixelSize: cappedLongSide(w, h),
             kCGImageSourceShouldCacheImmediately: true,
         ]
         guard let img = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
                 ?? CGImageSourceCreateImageAtIndex(src, 0, nil) else { throw ConformError("This image could not be read.") }
         // Decoders often add an alpha channel that is never used; it would bloat PNGs and PDFs.
         return hasAlpha(img) && isOpaque(img) ? flattened(img) : img
+    }
+
+    /// Images above 150 megapixels are decoded at a smaller size so memory use stays reasonable.
+    static let maxPixels = 150_000_000.0
+    static func cappedLongSide(_ w: Int, _ h: Int) -> Int {
+        let area = Double(max(w, 1)) * Double(max(h, 1))
+        let longSide = Double(max(w, h, 1))
+        return area > maxPixels ? Int(longSide * (maxPixels / area).squareRoot()) : Int(longSide)
     }
 
     /// True when no pixel is transparent (checked on a ≤2048 px copy).
@@ -102,6 +110,11 @@ enum ImageEngine {
             i += 4
         }
         return true
+    }
+
+    static func frameCount(_ url: URL) -> Int {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return 0 }
+        return CGImageSourceGetCount(src)
     }
 
     static func hasAlpha(_ img: CGImage) -> Bool {

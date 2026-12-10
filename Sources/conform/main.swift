@@ -116,7 +116,7 @@ case "reduce", "fit", "shrink":
     let o = parseOptions(args.dropFirst(2))
     guard let limit = o.max else { fail("Specify a maximum size with --max, for example --max 2MB.") }
     let files = expandInputs(o.files)
-    guard !files.isEmpty else { fail("No files specified.") }
+    guard !files.isEmpty else { fail(o.files.isEmpty ? "No files specified." : "No supported files were found.") }
     var jobs = Jobs(); jobs.outDir = o.out
     exit(printResults(jobs.reduce(files, under: limit)))
 
@@ -124,7 +124,7 @@ case "convert":
     let o = parseOptions(args.dropFirst(2))
     guard let target = o.to else { fail("Specify a format with --to, for example --to pdf.") }
     let files = expandInputs(o.files)
-    guard !files.isEmpty else { fail("No files specified.") }
+    guard !files.isEmpty else { fail(o.files.isEmpty ? "No files specified." : "No supported files were found.") }
     var jobs = Jobs()
     jobs.outDir = o.out; jobs.engine = o.engine; jobs.pdfDPI = o.dpi; jobs.conflict = o.conflict
     exit(printResults(jobs.convert(files, to: target, under: o.max, combine: o.combine)))
@@ -146,7 +146,7 @@ case "ui":
         let progress = UI.Progress(total: files.count)
         for (i, f) in files.enumerated() {
             progress.update("Reducing", f, index: i)
-            results.append(jobs.reduceOne(f, under: limit))
+            results.append(jobs.reduceOne(f, under: limit, batch: files.count > 1))
         }
         progress.close()
         UI.showResults(results, .reduce)
@@ -167,7 +167,7 @@ case "ui":
         } else {
             for (i, f) in files.enumerated() {
                 progress.update("Converting", f, index: i)
-                results.append(jobs.convertOne(f, to: choice.target, under: choice.limit))
+                results.append(jobs.convertOne(f, to: choice.target, under: choice.limit, batch: files.count > 1))
             }
         }
         progress.close()
@@ -229,6 +229,48 @@ case "_webpdf":   // diagnostics: conform _webpdf page.html out.pdf
         try WebPrinter.printToPDF(URL(fileURLWithPath: args[2]).absoluteURL, readAccess: URL(fileURLWithPath: "/"),
                                   output: URL(fileURLWithPath: args[3]).absoluteURL)
     } catch { fail("\(error)") }
+
+case "_icon":   // development: conform _icon <dir>  (writes PNGs and Conform.icns)
+    guard args.count == 3 else { fail("usage: conform _icon <dir>") }
+    let dir = URL(fileURLWithPath: args[2]).absoluteURL
+    let set = dir.appendingPathComponent("Conform.iconset")
+    try? FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
+    for (px, name) in [(16, "16x16"), (32, "16x16@2x"), (32, "32x32"), (64, "32x32@2x"), (128, "128x128"),
+                       (256, "128x128@2x"), (256, "256x256"), (512, "256x256@2x"), (512, "512x512"), (1024, "512x512@2x")] {
+        let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        IconArt.draw(in: ctx, size: CGFloat(px))
+        let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
+        try? rep.representation(using: .png, properties: [:])?.write(to: set.appendingPathComponent("icon_\(name).png"))
+    }
+    _ = try? runProcess("/usr/bin/iconutil", ["-c", "icns", set.path, "-o", dir.appendingPathComponent("Conform.icns").path])
+    print(dir.appendingPathComponent("Conform.icns").path)
+
+case "_snapshot":   // development: conform _snapshot <dir> <files…>  renders every dialog to PNG
+    guard args.count >= 4 else { fail("usage: conform _snapshot <dir> <files…>") }
+    UI.start()
+    UI.snapshotDir = URL(fileURLWithPath: args[2]).absoluteURL
+    try? FileManager.default.createDirectory(at: UI.snapshotDir!, withIntermediateDirectories: true)
+    let files = expandInputs(Array(args.dropFirst(3)))
+    let one = [files[0]]
+    _ = UI.askLimit(for: one)
+    _ = UI.askLimit(for: files)
+    _ = UI.askConvert(for: one)
+    _ = UI.askConvert(for: files)
+    _ = UI.askConflict([files[0]])
+    _ = UI.askConflict(files)
+    let progress = UI.Progress(total: files.count)
+    progress.update("Reducing", files[0], index: 0)
+    UI.Progress(total: 1).update("Converting", files[0], index: 0)
+    var jobs = Jobs()
+    jobs.outDir = try temporaryDirectory()
+    jobs.conflict = .keepBoth
+    UI.showResults([jobs.reduceOne(files[0], under: 200_000)], .reduce)
+    UI.showResults(jobs.reduce(files, under: 200_000, batch: true), .reduce)
+    UI.showResults(jobs.convert(files, to: .pdf, under: nil, combine: false), .convert)
+    UI.showResults([jobs.reduceOne(files[0], under: 1_000)], .reduce)
+    UI.showMessage("No supported files were found.", "Select images, PDF documents, Word documents or Markdown files, or a folder that contains them.")
+    try? FileManager.default.removeItem(at: jobs.outDir!)
 
 case "-v", "--version", "version":
     print("Conform \(conformVersion)")
