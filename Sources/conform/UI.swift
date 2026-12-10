@@ -29,7 +29,6 @@ enum UI {
 
     private static func snapshot(_ window: NSWindow, _ name: String) {
         guard let dir = snapshotDir, let view = window.contentView?.superview ?? window.contentView else { return }
-        window.appearance = NSAppearance(named: .aqua)
         view.layoutSubtreeIfNeeded()
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
@@ -237,15 +236,26 @@ enum UI {
 
         init(total: Int) {
             self.total = total
-            panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 86),
-                            styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
-            panel.title = "Conform"
+            let size = NSSize(width: 420, height: 76)
+            panel = NSPanel(contentRect: NSRect(origin: .zero, size: size),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.level = .floating
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.isMovableByWindowBackground = true
+
+            let content = NSView(frame: NSRect(origin: .zero, size: size))
+            let iconView = NSImageView(frame: NSRect(x: 18, y: 18, width: 40, height: 40))
+            iconView.image = UI.appIcon
+            iconView.imageScaling = .scaleProportionallyUpOrDown
             text = NSTextField(labelWithString: "")
-            text.frame = NSRect(x: 20, y: 48, width: 360, height: 18)
+            text.frame = NSRect(x: 70, y: 38, width: 330, height: 18)
+            text.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
             text.lineBreakMode = .byTruncatingMiddle
-            bar = NSProgressIndicator(frame: NSRect(x: 20, y: 20, width: 360, height: 20))
+            bar = NSProgressIndicator(frame: NSRect(x: 70, y: 18, width: 330, height: 16))
             bar.style = .bar
+            bar.controlSize = .small
             bar.usesThreadedAnimation = true
             if total > 1 {
                 bar.isIndeterminate = false
@@ -255,8 +265,24 @@ enum UI {
                 bar.isIndeterminate = true
                 bar.startAnimation(nil)
             }
-            panel.contentView?.addSubview(text)
-            panel.contentView?.addSubview(bar)
+            [iconView, text, bar].forEach { content.addSubview($0) }
+
+            // Liquid Glass on macOS 26 and later; the standard translucent material before that.
+            if #available(macOS 26.0, *) {
+                let glass = NSGlassEffectView(frame: content.frame)
+                glass.cornerRadius = 22
+                glass.contentView = content
+                panel.contentView = glass
+            } else {
+                let blur = NSVisualEffectView(frame: content.frame)
+                blur.material = .popover
+                blur.state = .active
+                blur.wantsLayer = true
+                blur.layer?.cornerRadius = 14
+                blur.layer?.masksToBounds = true
+                blur.addSubview(content)
+                panel.contentView = blur
+            }
             panel.center()
             if UI.snapshotDir == nil { panel.orderFrontRegardless() }
         }

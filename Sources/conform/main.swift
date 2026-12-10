@@ -249,6 +249,7 @@ case "_icon":   // development: conform _icon <dir>  (writes PNGs and Conform.ic
 case "_snapshot":   // development: conform _snapshot <dir> <files…>  renders every dialog to PNG
     guard args.count >= 4 else { fail("usage: conform _snapshot <dir> <files…>") }
     UI.start()
+    NSApp.appearance = NSAppearance(named: ProcessInfo.processInfo.environment["CONFORM_DARK"] != nil ? .darkAqua : .aqua)
     UI.snapshotDir = URL(fileURLWithPath: args[2]).absoluteURL
     try? FileManager.default.createDirectory(at: UI.snapshotDir!, withIntermediateDirectories: true)
     let files = expandInputs(Array(args.dropFirst(3)))
