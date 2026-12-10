@@ -65,7 +65,7 @@ enum UI {
         box.numberOfVisibleItems = 16
         if allowNone { box.addItem(withObjectValue: noLimit) }
         box.addItems(withObjectValues: presets.menuItems)
-        box.stringValue = allowNone ? noLimit : (presets.lastSize ?? "2 MB")
+        box.stringValue = allowNone ? noLimit : (presets.lastSize.flatMap { presets.resolve($0) != nil ? $0 : nil } ?? "2 MB")
         return box
     }
 
@@ -106,14 +106,15 @@ enum UI {
     }
 
     private static func invalidSize() {
-        showMessage("Enter a valid size.", "Use a value such as 2 MB or 500 KB, or a range such as 20 KB – 50 KB.")
+        showMessage("Enter a valid size.", "Use a value such as 2 MB, 500 KB or 1.5 MB.")
     }
 
     // MARK: Reduce
 
-    static func askLimit(for files: [URL]) -> SizeRange? {
+    static func askLimit(for files: [URL]) -> Int? {
         var presets = Presets.load()
-        var entered = presets.lastSize ?? "2 MB"
+        // A saved size that no longer parses (such as a range saved by version 0.4.0) falls back to 2 MB.
+        var entered = presets.lastSize.flatMap { presets.resolve($0) != nil ? $0 : nil } ?? "2 MB"
         while true {
             let a = NSAlert()
             a.icon = icon(for: files)
@@ -123,7 +124,7 @@ enum UI {
                 : "\(files.count) items, \(totalSize(files)) in total. Reduced copies will be saved next to the originals."
             let box = sizeField(presets, allowNone: false)
             box.stringValue = entered
-            a.accessoryView = form([("Size limit:", box)])
+            a.accessoryView = form([("Maximum size:", box)])
             a.addButton(withTitle: "Reduce")
             a.addButton(withTitle: "Cancel")
             a.window.initialFirstResponder = box
@@ -138,7 +139,7 @@ enum UI {
 
     // MARK: Convert
 
-    struct ConvertChoice { let target: Target; let limit: SizeRange?; let combine: Bool }
+    struct ConvertChoice { let target: Target; let limit: Int?; let combine: Bool }
 
     static func askConvert(for files: [URL]) -> ConvertChoice? {
         var targets: [Target] = []
@@ -185,14 +186,9 @@ enum UI {
             let target = targets[popup.indexOfSelectedItem]
             chosen = target
             sizeText = box.stringValue.trimmingCharacters(in: .whitespaces)
-            var limit: SizeRange? = nil
+            var limit: Int? = nil
             if !sizeText.isEmpty && sizeText.caseInsensitiveCompare(noLimit) != .orderedSame {
                 guard let l = presets.resolve(sizeText) else { invalidSize(); continue }
-                if l.min != nil && ImageFormat(name: target.rawValue) == nil {
-                    showMessage("A size range applies only to images.",
-                                "Choose an image format such as JPEG, or enter only a maximum size.")
-                    continue
-                }
                 limit = l
                 presets.lastSize = sizeText
             }
@@ -312,9 +308,7 @@ enum UI {
         let failed = results.filter { $0.status == .failed }
         let done = results.filter { $0.status == .done }
         let made = results.flatMap { $0.outputs }
-        let enlarged = done.contains { r in r.outputs.contains { fileSize($0) > r.originalSize } }
-        let shrunk = done.contains { r in r.outputs.contains { fileSize($0) < r.originalSize } }
-        let verb = op == .convert ? "converted" : (enlarged ? (shrunk ? "resized" : "enlarged") : "reduced")
+        let verb = op == .reduce ? "reduced" : "converted"
 
         if failed.isEmpty && done.isEmpty {
             a.messageText = "No changes were needed."

@@ -1,6 +1,6 @@
 import Foundation
 
-let conformVersion = "0.4.0"
+let conformVersion = "0.4.1"
 
 struct ConformError: Error, CustomStringConvertible {
     let description: String
@@ -8,13 +8,6 @@ struct ConformError: Error, CustomStringConvertible {
 }
 
 // MARK: - Sizes
-
-/// A maximum size, optionally with a minimum (for forms that ask for "20 KB to 50 KB").
-struct SizeRange: Equatable {
-    var min: Int?
-    var max: Int
-    var label: String { min.map { "\(ByteSize.format($0)) – \(ByteSize.format(max))" } ?? ByteSize.format(max) }
-}
 
 enum ByteSize {
     /// Parses "2 MB", "500kb", "1.5M", "200 KB", "300000".
@@ -45,24 +38,6 @@ enum ByteSize {
         }
         let bytes = Int((value * multiplier).rounded(.down))
         return bytes >= 1_000 ? bytes : nil
-    }
-
-    /// Parses a size or a range: "2 MB", "20 KB – 50 KB", "20-50 KB", "20KB to 50KB".
-    static func parseRange(_ text: String) -> SizeRange? {
-        let t = text.trimmingCharacters(in: .whitespaces)
-        if let n = parse(t) { return SizeRange(min: nil, max: n) }
-        for sep in ["–", "—", " to ", "-"] {
-            guard let r = t.range(of: sep, options: .caseInsensitive) else { continue }
-            var low = String(t[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
-            let high = String(t[r.upperBound...]).trimmingCharacters(in: .whitespaces)
-            // "20-50 KB": the first value takes the unit of the second.
-            if !low.isEmpty, low.allSatisfy({ $0.isNumber || $0 == "." || $0 == "," }) {
-                low += high.drop(while: { $0.isNumber || $0 == "." || $0 == "," || $0 == " " })
-            }
-            guard let lo = parse(low), let hi = parse(high), lo < hi else { return nil }
-            return SizeRange(min: lo, max: hi)
-        }
-        return nil
     }
 
     static func format(_ bytes: Int) -> String {
