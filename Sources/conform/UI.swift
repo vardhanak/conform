@@ -118,7 +118,7 @@ enum UI {
         while true {
             let a = NSAlert()
             a.icon = icon(for: files)
-            a.messageText = "Reduce File Size"
+            a.messageText = "Resize File Size"
             a.informativeText = files.count == 1
                 ? "\(quoted(files[0])) is \(totalSize(files)). A reduced copy will be saved next to the original."
                 : "\(files.count) items, \(totalSize(files)) in total. Reduced copies will be saved next to the originals."
