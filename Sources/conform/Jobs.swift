@@ -16,6 +16,8 @@ struct JobResult {
     var status: Status = .done
     var outputs: [URL] = []
     var note = ""
+    /// Advice that applies to the file type rather than this file, shown once in a batch summary.
+    var tips: [String] = []
     var originalSize = 0
 
     var ok: Bool { status != .failed }
@@ -27,7 +29,8 @@ struct JobResult {
         case .failed, .skipped:
             return "\(name): \(note)"
         case .done:
-            let tail = note.isEmpty ? "" : " " + note
+            let full = ([note] + tips).filter { !$0.isEmpty }.joined(separator: " ")
+            let tail = full.isEmpty ? "" : " " + full
             if outputs.count == 1 {
                 let out = outputs[0]
                 let size = ByteSize.format(fileSize(out))
@@ -41,6 +44,21 @@ struct JobResult {
             let folder = outputs.first?.deletingLastPathComponent().lastPathComponent ?? ""
             return "\(name) → \(outputs.count) files in “\(folder)” (\(ByteSize.format(total))).\(tail)"
         }
+    }
+
+    /// Short line for a list of several results: sizes only for successes, the reason otherwise.
+    var brief: String {
+        let name = input.lastPathComponent
+        if status == .skipped, let end = note.range(of: ". ") { return "\(name): \(note[..<end.lowerBound])." }
+        guard status == .done else { return "\(name): \(note)" }
+        if outputs.count == 1 {
+            let out = outputs[0], size = ByteSize.format(fileSize(out))
+            if out.pathExtension.lowercased() == input.pathExtension.lowercased() {
+                return "\(name): \(ByteSize.format(originalSize)) → \(size)"
+            }
+            return "\(name) → .\(out.pathExtension.lowercased()), \(size)"
+        }
+        return "\(name) → \(outputs.count) files, \(ByteSize.format(outputs.reduce(0) { $0 + fileSize($1) }))"
     }
 }
 
@@ -257,7 +275,7 @@ struct Jobs {
                 let enc = try ImageEngine.fit(img, as: format, under: limit)
                 staged = stage.appendingPathComponent(named(url, ext: format.fileExtension, suffix: suffix))
                 try enc.data.write(to: staged)
-                r.note = imageNotes(url, enc, img, format: format, requested: own)
+                (r.note, r.tips) = imageNotes(url, enc, img, format: format, requested: own)
             } else {
                 staged = stage.appendingPathComponent(named(url, ext: "pdf", suffix: suffix))
                 r.note = try PDFEngine.shrink(url, under: limit, to: staged)
@@ -273,16 +291,17 @@ struct Jobs {
     }
 
     /// Explains anything about an image result the user might not expect.
-    private func imageNotes(_ url: URL, _ enc: EncodedImage, _ img: CGImage, format: ImageFormat, requested: ImageFormat?) -> String {
+    private func imageNotes(_ url: URL, _ enc: EncodedImage, _ img: CGImage, format: ImageFormat, requested: ImageFormat?) -> (String, [String]) {
         var notes = [ImageEngine.describe(enc, original: img)]
         if let requested, requested != format {
             notes.append("Saved as \(format.displayName) because this version of macOS can't save \(requested.displayName) images.")
         }
         if ImageEngine.frameCount(url) > 1 { notes.append("Only the first frame of the animation was kept.") }
+        var tips: [String] = []
         if !format.isLossy && (enc.width != img.width || enc.height != img.height) {
-            notes.append("\(format.displayName) images can only be reduced by lowering their dimensions. To keep more detail, convert to JPEG.")
+            tips.append("\(format.displayName) images can only be reduced by lowering their dimensions. To keep more detail, convert to JPEG.")
         }
-        return notes.filter { !$0.isEmpty }.joined(separator: " ")
+        return (notes.filter { !$0.isEmpty }.joined(separator: " "), tips)
     }
 
     // MARK: Convert
@@ -372,7 +391,7 @@ struct Jobs {
                 if let limit {
                     let enc = try ImageEngine.fit(img, as: format, under: limit)
                     try enc.data.write(to: staged)
-                    r.note = imageNotes(url, enc, img, format: format, requested: format)
+                    (r.note, r.tips) = imageNotes(url, enc, img, format: format, requested: format)
                 } else {
                     try ImageEngine.encode(img, as: format, quality: 0.9).write(to: staged)
                     if ImageEngine.frameCount(url) > 1 { r.note = "Only the first frame of the animation was kept." }

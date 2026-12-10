@@ -1,6 +1,6 @@
 import Foundation
 
-let conformVersion = "0.4.4"
+let conformVersion = "0.4.5"
 
 struct ConformError: Error, CustomStringConvertible {
     let description: String

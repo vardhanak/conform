@@ -365,13 +365,22 @@ enum UI {
             a.alertStyle = .warning
         }
 
-        var lines = results.map { r -> String in
-            guard results.count == 1 else { return r.summary }
-            let prefix = r.input.lastPathComponent + ": "
-            return r.summary.hasPrefix(prefix) ? String(r.summary.dropFirst(prefix.count)) : r.summary
+        if results.count == 1 {
+            let r = results[0], prefix = r.input.lastPathComponent + ": "
+            let text = r.summary.hasPrefix(prefix) ? String(r.summary.dropFirst(prefix.count)) : r.summary
+            a.informativeText = text.replacingOccurrences(of: " × ", with: "\u{00A0}×\u{00A0}")
+        } else {
+            // One short line per file, failures first, then advice once at the end.
+            // Non-breaking spaces keep a size such as "937 KB" on one line.
+            let ordered = results.filter { $0.status == .failed } + results.filter { $0.status != .failed }
+            let shown = 8
+            var lines = ordered.prefix(shown).map { $0.brief.replacingOccurrences(of: " KB", with: "\u{00A0}KB")
+                .replacingOccurrences(of: " MB", with: "\u{00A0}MB").replacingOccurrences(of: " GB", with: "\u{00A0}GB") }
+            if ordered.count > shown { lines.append("And \(ordered.count - shown) more.") }
+            var seen = Set<String>()
+            let tips = done.flatMap { $0.tips }.filter { seen.insert($0).inserted }
+            a.informativeText = lines.joined(separator: "\n") + (tips.isEmpty ? "" : "\n\n" + tips.joined(separator: " "))
         }
-        if lines.count > 12 { lines = Array(lines.prefix(12)) + ["And \(results.count - 12) more."] }
-        a.informativeText = lines.joined(separator: "\n")
         if !made.isEmpty { a.addButton(withTitle: "Show in Finder") }
         a.addButton(withTitle: made.isEmpty ? "OK" : "Done")
         if present(a) == .alertFirstButtonReturn && !made.isEmpty {
