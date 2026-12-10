@@ -1,8 +1,8 @@
 class Conform < Formula
   desc "Reduce files to a size limit and convert formats, entirely offline"
   homepage "https://github.com/vardhanak/conform"
-  url "https://github.com/vardhanak/conform/archive/refs/tags/v0.4.0.tar.gz"
-  sha256 "e982eac6d76f7a71a08f115d1f140225f71d8dba689db6c752aa7a8fa775574b"
+  url "https://github.com/vardhanak/conform/archive/refs/tags/v0.4.1.tar.gz"
+  sha256 "69a25295221185f5d652319ac3b96e891af1a3ccfa368faab8bf78fc20569749"
   license "MIT"
   head "https://github.com/vardhanak/conform.git", branch: "main"
 
