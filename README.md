@@ -51,13 +51,11 @@ is installed.
 Requires macOS 13 Ventura or later, and the Xcode Command Line Tools (Homebrew installs them).
 
 ```bash
-brew tap vardhanak/conform https://github.com/vardhanak/conform
-brew install conform
+brew install vardhanak/conform/conform
 conform setup
 ```
 
-The first command adds Conform's formula to Homebrew; it is needed only once. `conform setup`
-adds the Quick Actions to Finder. Homebrew does not allow a formula to change your Finder menus
+`conform setup` adds the Quick Actions to Finder. Homebrew does not allow a formula to change your Finder menus
 during installation, so this step is run separately. If they do not appear, relaunch Finder, or
 enable them in System Settings > General > Login Items & Extensions > Finder.
 
@@ -111,7 +109,8 @@ make test     # run the test script against sample files
 
 1. Update `conformVersion` in `Sources/conform/Util.swift`.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
-3. Run `scripts/release.sh 0.2.0`, then commit and push the updated `Formula/conform.rb`.
+3. Run `scripts/release.sh <version>`. It updates `Formula/conform.rb` and publishes it to the
+   [Homebrew tap](https://github.com/vardhanak/homebrew-conform). Then commit and push the formula here.
 
 ## License
 

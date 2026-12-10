@@ -61,7 +61,7 @@ enum FinderSetup {
         return """
         CONFORM=\(q)
         if [ ! -x "$CONFORM" ]; then
-          osascript -e 'display alert "Conform is not installed." message "To reinstall it, run: brew install conform. To remove this Quick Action, delete it in System Settings > General > Login Items & Extensions > Finder."'
+          osascript -e 'display alert "Conform is not installed." message "To reinstall it, run: brew install vardhanak/conform/conform. To remove this Quick Action, delete it in System Settings > General > Login Items & Extensions > Finder."'
           exit 0
         fi
         "$CONFORM" ui \(mode) "$@" >/dev/null 2>&1
