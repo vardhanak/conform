@@ -11,7 +11,8 @@ enum FinderSetup {
     ]
 
     /// Normally ~/Library/Services; `conform setup --dir <folder>` writes elsewhere (for testing and packaging).
-    static var servicesDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Services")
+    static let defaultServicesDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Services")
+    static var servicesDir = defaultServicesDir
 
     /// A path that stays valid across `brew upgrade` (…/bin/conform rather than …/Cellar/conform/0.1.0/bin).
     static func stableExecutablePath() -> String {
@@ -37,6 +38,7 @@ enum FinderSetup {
             try plist(workflow(script: script(exe: exe, mode: action.mode))).write(to: contents.appendingPathComponent("document.wflow"))
             made.append(bundle)
         }
+        setFinderMenu(enabled: true)
         refreshServices()
         return made
     }
@@ -47,8 +49,36 @@ enum FinderSetup {
             let bundle = servicesDir.appendingPathComponent(action.file + ".workflow")
             if (try? FileManager.default.removeItem(at: bundle)) != nil { removed.append(bundle) }
         }
+        setFinderMenu(enabled: false)
         refreshServices()
         return removed
+    }
+
+    /// Finder lists only the Quick Actions switched on in System Settings > Login Items & Extensions > Finder.
+    /// Those switches live in the `pbs` preferences; turn Conform's on (or remove them on uninstall),
+    /// leaving every other entry as it is.
+    static func setFinderMenu(enabled: Bool) {
+        guard servicesDir.standardizedFileURL.path == defaultServicesDir.standardizedFileURL.path else { return }
+        let domain = "pbs" as CFString
+        var active = CFPreferencesCopyAppValue("FinderActive" as CFString, domain) as? [String: Any] ?? [:]
+        var status = CFPreferencesCopyAppValue("NSServicesStatus" as CFString, domain) as? [String: Any] ?? [:]
+        for action in actions {
+            let key = "(null) - \(action.title) - runWorkflowAsService"
+            if enabled {
+                active[key] = true
+                status[key] = [
+                    "enabled_context_menu": true,
+                    "enabled_services_menu": true,
+                    "presentation_modes": ["ContextMenu": true, "ServicesMenu": true, "FinderPreview": true, "TouchBar": true],
+                ]
+            } else {
+                active.removeValue(forKey: key)
+                status.removeValue(forKey: key)
+            }
+        }
+        CFPreferencesSetAppValue("FinderActive" as CFString, active as CFDictionary, domain)
+        CFPreferencesSetAppValue("NSServicesStatus" as CFString, status as CFDictionary, domain)
+        CFPreferencesAppSynchronize(domain)
     }
 
     static func refreshServices() {

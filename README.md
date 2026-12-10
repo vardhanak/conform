@@ -55,9 +55,12 @@ brew install vardhanak/conform/conform
 conform setup
 ```
 
-`conform setup` adds the Quick Actions to Finder. Homebrew does not allow a formula to change your Finder menus
-during installation, so this step is run separately. If they do not appear, relaunch Finder, or
-enable them in System Settings > General > Login Items & Extensions > Finder.
+`conform setup` adds the Quick Actions to Finder and switches them on. Homebrew does not allow a
+formula to change your Finder menus during installation, so this step is run separately.
+
+If the actions do not appear under **Quick Actions**, relaunch Finder (hold Option, Control-click
+Finder in the Dock and choose Relaunch). You can also turn them on or off in
+System Settings > General > Login Items & Extensions > Finder.
 
 Homebrew builds Conform on your Mac, so macOS does not show an unidentified developer warning.
 Conform's windows follow your light or dark appearance, and use Liquid Glass on macOS 26 and later.

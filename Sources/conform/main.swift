@@ -188,8 +188,8 @@ case "setup", "install-finder":
         print("""
 
         To use them, Control-click a file or folder in Finder and choose Quick Actions.
-        If they do not appear, relaunch Finder, or enable them in
-        System Settings > General > Login Items & Extensions > Finder.
+        If they do not appear, relaunch Finder: hold Option, Control-click Finder in the
+        Dock and choose Relaunch.
         """)
     } catch { fail("The Quick Actions could not be installed. \(error)") }
 
