@@ -327,7 +327,7 @@ struct Jobs {
         let kind = FileKind(url: url)
         if let own = ImageFormat(name: url.pathExtension), ImageFormat(name: target.rawValue) == own {
             r.status = .skipped
-            r.note = batch ? "Skipped. Already a \(own.displayName) image." : "Already a \(own.displayName) image. To make it smaller, use Reduce Size."
+            r.note = batch ? "Skipped. Already a \(own.displayName) image." : "Already a \(own.displayName) image. To make it smaller, use Resize with Conform."
             return r
         }
         if kind != .image, url.pathExtension.lowercased() == target.fileExtension {

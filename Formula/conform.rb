@@ -15,7 +15,8 @@ class Conform < Formula
 
   def caveats
     <<~EOS
-      To add Conform to the Quick Actions menu in Finder, run:
+      To add Conform to the Quick Actions menu in Finder, or to update it
+      after an upgrade, run:
         conform setup
     EOS
   end

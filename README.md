@@ -12,7 +12,7 @@ before saving it. All processing happens on your Mac. Files are never uploaded.
 
 In Finder, Control-click a file or folder and choose **Quick Actions**:
 
-- **Reduce Size with Conform…** Enter a maximum size, such as 2 MB, or choose a preset.
+- **Resize with Conform…** Enter a maximum size, such as 2 MB, or choose a preset.
   A copy named `resume (under 2 MB).pdf` is saved next to the original.
 - **Convert with Conform…** Choose a format and, optionally, a size limit. The converted file
   keeps the original name with the new extension, for example `notes.md` becomes `notes.pdf`.

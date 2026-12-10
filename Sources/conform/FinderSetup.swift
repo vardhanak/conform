@@ -6,7 +6,7 @@ enum FinderSetup {
     struct Action { let file: String; let title: String; let mode: String; let icon: String }
 
     static let actions = [
-        Action(file: "Conform - Reduce Size", title: "Reduce Size with Conform…", mode: "reduce", icon: "NSActionTemplate"),
+        Action(file: "Conform - Resize", title: "Resize with Conform…", mode: "reduce", icon: "NSActionTemplate"),
         Action(file: "Conform - Convert", title: "Convert with Conform…", mode: "convert", icon: "NSActionTemplate"),
     ]
 
@@ -25,7 +25,13 @@ enum FinderSetup {
         return real
     }
 
+    /// Names used by earlier versions, removed on setup and uninstall so the menu has no duplicates.
+    static let formerActions = [
+        Action(file: "Conform - Reduce Size", title: "Reduce Size with Conform…", mode: "reduce", icon: "NSActionTemplate"),
+    ]
+
     static func install() throws -> [URL] {
+        for old in formerActions { try? FileManager.default.removeItem(at: servicesDir.appendingPathComponent(old.file + ".workflow")) }
         let exe = stableExecutablePath()
         try FileManager.default.createDirectory(at: servicesDir, withIntermediateDirectories: true)
         var made: [URL] = []
@@ -45,7 +51,7 @@ enum FinderSetup {
 
     static func uninstall() -> [URL] {
         var removed: [URL] = []
-        for action in actions {
+        for action in actions + formerActions {
             let bundle = servicesDir.appendingPathComponent(action.file + ".workflow")
             if (try? FileManager.default.removeItem(at: bundle)) != nil { removed.append(bundle) }
         }
@@ -62,6 +68,11 @@ enum FinderSetup {
         let domain = "pbs" as CFString
         var active = CFPreferencesCopyAppValue("FinderActive" as CFString, domain) as? [String: Any] ?? [:]
         var status = CFPreferencesCopyAppValue("NSServicesStatus" as CFString, domain) as? [String: Any] ?? [:]
+        for old in formerActions {
+            let key = "(null) - \(old.title) - runWorkflowAsService"
+            active.removeValue(forKey: key)
+            status.removeValue(forKey: key)
+        }
         for action in actions {
             let key = "(null) - \(action.title) - runWorkflowAsService"
             if enabled {
