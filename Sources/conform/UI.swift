@@ -33,6 +33,22 @@ enum UI {
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         snapshotCount += 1
+        if ProcessInfo.processInfo.environment["CONFORM_LAYOUT"] != nil {
+            // Development aid: where each piece of text and control sits, in window points.
+            func walk(_ v: NSView) {
+                let f = v.convert(v.bounds, to: nil)
+                let text: String? = (v as? NSComboBox)?.stringValue ?? (v as? NSPopUpButton)?.titleOfSelectedItem
+                    ?? (v as? NSButton)?.title ?? (v as? NSTextField)?.stringValue
+                if let text, v is NSControl, !text.isEmpty || v is NSComboBox {
+                    let ink = (v as? NSTextField).map { ($0.attributedStringValue.size().width) } ?? f.width
+                    print(String(format: "  %-22@ x %5.1f – %5.1f  ink→%5.1f  midY %5.1f", String(text.prefix(22)) as NSString,
+                                 f.minX, f.maxX, (v as? NSTextField)?.alignment == .right ? f.maxX - ink : f.minX + ink, f.midY))
+                }
+                v.subviews.forEach(walk)
+            }
+            print("\(snapshotCount) \(name) window \(window.frame.width)")
+            walk(window.contentView!)
+        }
         let url = dir.appendingPathComponent(String(format: "%02d-%@.png", snapshotCount, name))
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
     }
@@ -72,23 +88,50 @@ enum UI {
     private static let noLimit = "No limit"
 
     /// Two-column form with right-aligned labels, as in macOS settings sheets.
-    private static func form(_ rows: [(String, NSView)]) -> NSView {
-        let grid = NSGridView(views: rows.map { label, control in
-            let l = NSTextField(labelWithString: label)
+    ///
+    /// NSAlert insets its message text 20 pt from the window edges but places the accessory view
+    /// 16 pt from them, and centres an accessory narrower than the text. The form is therefore
+    /// exactly as wide as the text column, plus a 4 pt margin on each side, so labels and fields
+    /// line up with the title and message above them.
+    private static func form(_ rows: [(String, NSView)], minFieldWidth: CGFloat = 130) -> NSView {
+        let inset: CGFloat = 4, gap: CGFloat = 8, minTextColumn: CGFloat = 220
+        // A label's glyphs start 3 pt inside its frame (cell padding), so the form starts 3 pt early
+        // for label text to line up with the message text.
+        let labelPadding: CGFloat = 3
+        let labels = rows.map { row -> NSTextField in
+            let l = NSTextField(labelWithString: row.0)
             l.alignment = .right
+            return l
+        }
+        let labelWidth = ceil(labels.map { $0.fittingSize.width }.max() ?? 0)
+        var fieldWidth = minFieldWidth
+        for (_, control) in rows where control is NSPopUpButton { fieldWidth = max(fieldWidth, ceil(control.fittingSize.width)) }
+        // Checkboxes and other controls keep their full title, so the field column grows to fit them.
+        var otherWidth: CGFloat = 0
+        for (_, control) in rows where !(control is NSComboBox || control is NSPopUpButton) {
+            otherWidth = max(otherWidth, ceil(control.fittingSize.width))
+        }
+        fieldWidth = max(fieldWidth, otherWidth)
+        let column = max(minTextColumn, labelWidth + gap + fieldWidth - labelPadding)
+        fieldWidth = column + labelPadding - labelWidth - gap
+
+        let grid = NSGridView(views: zip(labels, rows).map { label, row in
+            let control = row.1
             if control is NSComboBox || control is NSPopUpButton {
                 control.translatesAutoresizingMaskIntoConstraints = false
-                control.widthAnchor.constraint(equalToConstant: 170).isActive = true
+                control.widthAnchor.constraint(equalToConstant: fieldWidth).isActive = true
             }
-            return [l, control]
+            return [label, control]
         })
         grid.column(at: 0).xPlacement = .trailing
-        grid.rowAlignment = .firstBaseline
+        grid.column(at: 0).width = labelWidth
+        grid.rowAlignment = .none
+        grid.yPlacement = .center
         grid.rowSpacing = 10
-        grid.columnSpacing = 8
-        grid.frame = NSRect(origin: .zero, size: grid.fittingSize)
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: grid.fittingSize.width, height: grid.fittingSize.height + 4))
-        grid.frame.origin = NSPoint(x: 0, y: 2)
+        grid.columnSpacing = gap
+        let height = ceil(grid.fittingSize.height)
+        grid.frame = NSRect(x: inset - labelPadding, y: 0, width: column + labelPadding, height: height)
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: column + inset * 2, height: height))
         container.addSubview(grid)
         return container
     }
@@ -170,7 +213,7 @@ enum UI {
             let box = sizeField(presets, allowNone: true)
             box.stringValue = sizeText
             var rows: [(String, NSView)] = [("Format:", popup), ("Size limit:", box)]
-            let combineCheck = NSButton(checkboxWithTitle: "Combine images into a single PDF", target: nil, action: nil)
+            let combineCheck = NSButton(checkboxWithTitle: "Combine into one PDF", target: nil, action: nil)
             combineCheck.state = .on
             let toggler = PopupAction { combineCheck.isEnabled = targets[popup.indexOfSelectedItem] == .pdf }
             popup.target = toggler
