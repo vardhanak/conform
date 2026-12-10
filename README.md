@@ -42,6 +42,10 @@ Several images can be combined into a single PDF.
 - **Sizes** use decimal units (1 MB = 1,000,000 bytes). A file within this limit also meets
   limits that treat 1 MB as 1,048,576 bytes.
 - Every result is measured before it is saved. A result over the limit is discarded and reported.
+- **Size ranges.** Some forms set a minimum as well, such as "photo between 20 KB and 50 KB". Enter
+  a range like `20 KB – 50 KB` in the size field, or use `--max 20KB-50KB`. A smaller image is
+  saved at higher quality, and enlarged only if that is not enough; files are never padded.
+  Ranges apply to images; PDF documents can only be reduced.
 
 Word documents are converted with the same engine Finder uses for Quick Look previews, which
 preserves styles, tables and images. If LibreOffice is installed, Conform uses it for an exact
@@ -82,6 +86,7 @@ To uninstall, run `conform uninstall`, then `brew uninstall conform`.
 
 ```bash
 conform reduce resume.pdf --max 2MB
+conform reduce photo.jpg --max 20KB-50KB
 conform reduce ~/Desktop/Photos --max 200KB
 conform convert scan.png --to jpeg --max 100KB
 conform convert *.jpg --to pdf --combine --max 5MB

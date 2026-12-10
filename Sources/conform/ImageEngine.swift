@@ -163,6 +163,69 @@ enum ImageEngine {
     }
 
     /// Encodes the image as large and as good as possible while staying at or under `limit` bytes.
+    /// Encodes the image within a size range. Above the range it is reduced as usual (highest
+    /// quality that fits). Below it, quality is raised first; only if that is not enough are pixels
+    /// added, so the file grows through real image data rather than padding.
+    static func fit(_ original: CGImage, as format: ImageFormat, under limit: Int, atLeast minimum: Int?) throws -> EncodedImage {
+        guard let minimum else { return try fit(original, as: format, under: limit) }
+        let narrow = ConformError("This range is too narrow for this image as \(format.displayName). Widen the range.")
+
+        // At full size: the best quality that stays under the maximum.
+        if let reduced = try? fit(original, as: format, under: limit) {
+            if reduced.data.count >= minimum { return reduced }
+            // Reducing overshot below the minimum: the range is narrower than one quality step.
+            if reduced.width != original.width { throw narrow }
+        }
+
+        // Even the best quality at full size is below the minimum.
+        if format.isLossy {
+            let top = try encode(original, as: format, quality: 1.0)
+            if top.count >= minimum {
+                // Highest quality between 0.92 and 1.0 that stays under the maximum.
+                if top.count <= limit { return EncodedImage(data: top, width: original.width, height: original.height, quality: 1.0) }
+                var lo = 0.92, hi = 1.0, best: (Data, Double)? = nil
+                for _ in 0..<8 {
+                    let mid = (lo + hi) / 2
+                    let d = try encode(original, as: format, quality: mid)
+                    if d.count > limit { hi = mid } else { lo = mid; if d.count >= minimum { best = (d, mid) } }
+                }
+                if let best { return EncodedImage(data: best.0, width: original.width, height: original.height, quality: best.1) }
+                throw narrow
+            }
+        }
+
+        // Add pixels: binary search on the scale factor for a file inside the range.
+        let quality: Double? = format.isLossy ? 0.92 : nil
+        let area = Double(original.width) * Double(original.height)
+        let maxScale = min(8.0, (maxPixels / area).squareRoot(), 12_000.0 / Double(max(original.width, original.height)))
+        guard maxScale > 1.01 else { throw ConformError("This image is too large to be enlarged to \(ByteSize.format(minimum)).") }
+        let biggest = resized(original, scale: maxScale)
+        let biggestData = try encode(biggest, as: format, quality: quality)
+        if biggestData.count < minimum {
+            throw ConformError("This image is too small to be enlarged to \(ByteSize.format(minimum)). Use a larger original or lower the minimum.")
+        }
+        var lo = 1.0, hi = maxScale
+        if biggestData.count <= limit {
+            // Smallest enlargement that reaches the minimum.
+            var best = EncodedImage(data: biggestData, width: biggest.width, height: biggest.height, quality: quality)
+            for _ in 0..<14 {
+                let mid = (lo + hi) / 2
+                let img = resized(original, scale: mid)
+                let d = try encode(img, as: format, quality: quality)
+                if d.count < minimum { lo = mid } else { hi = mid; if d.count <= limit { best = EncodedImage(data: d, width: img.width, height: img.height, quality: quality) } }
+            }
+            return best
+        }
+        for _ in 0..<16 {
+            let mid = (lo + hi) / 2
+            let img = resized(original, scale: mid)
+            let d = try encode(img, as: format, quality: quality)
+            if d.count < minimum { lo = mid } else if d.count > limit { hi = mid }
+            else { return EncodedImage(data: d, width: img.width, height: img.height, quality: quality) }
+        }
+        throw narrow
+    }
+
     static func fit(_ original: CGImage, as format: ImageFormat, under limit: Int) throws -> EncodedImage {
         var img = original
         for _ in 0..<24 {
@@ -201,6 +264,9 @@ enum ImageEngine {
     static func describe(_ e: EncodedImage, original: CGImage) -> String {
         let resized = e.width != original.width || e.height != original.height
         let q = e.quality.map { Int(($0 * 100).rounded()) }
+        if e.width > original.width {
+            return "Enlarged to \(e.width) × \(e.height) pixels" + (q.map { " at \($0)% quality." } ?? ".")
+        }
         switch (resized, q) {
         case (true, let q?): return "Resized to \(e.width) × \(e.height) pixels at \(q)% quality."
         case (true, nil): return "Resized to \(e.width) × \(e.height) pixels."

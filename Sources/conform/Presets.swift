@@ -18,6 +18,9 @@ struct Presets: Codable {
 
     static let commonSizes = ["25 MB", "10 MB", "5 MB", "2 MB", "1 MB", "500 KB", "300 KB", "200 KB", "100 KB", "50 KB", "20 KB"]
 
+    /// Ranges often required for application photos and signatures.
+    static let commonRanges = ["20 KB – 50 KB", "10 KB – 20 KB"]
+
     static var fileURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Conform/presets.json")
@@ -40,16 +43,17 @@ struct Presets: Codable {
 
     /// Menu entries: saved presets first, as "Signature (20 KB)", then common sizes.
     var menuItems: [String] {
-        presets.map { "\($0.name) (\($0.size))" } + Presets.commonSizes
+        presets.map { "\($0.name) (\($0.size))" } + Presets.commonSizes + Presets.commonRanges
     }
 
-    /// Accepts "2 MB", a preset name, or a menu entry such as "Signature (20 KB)".
-    func resolve(_ text: String) -> Int? {
+    /// Accepts "2 MB", a range such as "20 KB – 50 KB", a preset name, or a menu entry such as
+    /// "Signature (20 KB)".
+    func resolve(_ text: String) -> SizeRange? {
         let t = text.trimmingCharacters(in: .whitespaces)
-        if let p = presets.first(where: { $0.name.caseInsensitiveCompare(t) == .orderedSame }) { return ByteSize.parse(p.size) }
+        if let p = presets.first(where: { $0.name.caseInsensitiveCompare(t) == .orderedSame }) { return ByteSize.parseRange(p.size) }
         if t.hasSuffix(")"), let open = t.range(of: "(", options: .backwards) {
-            return ByteSize.parse(String(t[open.upperBound..<t.index(before: t.endIndex)]))
+            return ByteSize.parseRange(String(t[open.upperBound..<t.index(before: t.endIndex)]))
         }
-        return ByteSize.parse(t)
+        return ByteSize.parseRange(t)
     }
 }

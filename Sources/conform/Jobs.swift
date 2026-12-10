@@ -134,6 +134,10 @@ struct Jobs {
     var engine: DocEngine.Engine = .auto
     var pdfDPI: Double = 150
     var conflict: ConflictPolicy = .fail
+    /// Optional minimum size, for forms that ask for a range such as 20 KB – 50 KB. Images only.
+    var minimum: Int?
+
+    private func rangeLabel(_ limit: Int) -> String { SizeRange(min: minimum, max: limit).label }
 
     private var fm: FileManager { .default }
 
@@ -184,8 +188,9 @@ struct Jobs {
     }
 
     /// Every result must be within the limit before it is saved.
-    private func checkLimit(_ staged: [URL], _ limit: Int?) throws {
-        guard let limit else { return }
+    private func checkLimit(_ staged: [URL], _ maximum: Int?) throws {
+        guard maximum != nil || minimum != nil else { return }
+        let limit = maximum ?? Int.max
         for url in staged {
             var isDir: ObjCBool = false
             fm.fileExists(atPath: url.path, isDirectory: &isDir)
@@ -194,6 +199,11 @@ struct Jobs {
                 : [url]
             for f in files where fileSize(f) > limit {
                 throw ConformError("The result was \(ByteSize.format(fileSize(f))), which is over the \(ByteSize.format(limit)) limit, so it was not saved.")
+            }
+            if let minimum {
+                for f in files where fileSize(f) < minimum {
+                    throw ConformError("The result was \(ByteSize.format(fileSize(f))), which is under the \(ByteSize.format(minimum)) minimum, so it was not saved.")
+                }
             }
         }
     }
@@ -241,20 +251,25 @@ struct Jobs {
         }
         do {
             try preflight(url)
-            if r.originalSize <= limit {
+            if r.originalSize <= limit && r.originalSize >= (minimum ?? 0) {
                 r.status = .skipped
-                r.note = "Already \(ByteSize.format(r.originalSize)), within the \(ByteSize.format(limit)) limit. No copy was made."
+                r.note = minimum == nil
+                    ? "Already \(ByteSize.format(r.originalSize)), within the \(ByteSize.format(limit)) limit. No copy was made."
+                    : "Already \(ByteSize.format(r.originalSize)), within the \(rangeLabel(limit)) range. No copy was made."
                 return r
+            }
+            if kind == .pdf, let minimum, r.originalSize < minimum {
+                throw ConformError("This PDF is \(ByteSize.format(r.originalSize)). PDF documents can't be enlarged to meet a minimum size; only images can.")
             }
             let stage = try temporaryDirectory()
             defer { try? fm.removeItem(at: stage) }
-            let suffix = " (under \(ByteSize.format(limit)))"
+            let suffix = minimum == nil ? " (under \(ByteSize.format(limit)))" : " (\(rangeLabel(limit)))"
             let staged: URL
             if kind == .image {
                 let own = ImageFormat(name: url.pathExtension)
                 let format = own.flatMap { $0.canWrite ? $0 : nil } ?? .jpeg
                 let img = try ImageEngine.load(url)
-                let enc = try ImageEngine.fit(img, as: format, under: limit)
+                let enc = try ImageEngine.fit(img, as: format, under: limit, atLeast: minimum)
                 staged = stage.appendingPathComponent(named(url, ext: format.fileExtension, suffix: suffix))
                 try enc.data.write(to: staged)
                 r.note = imageNotes(url, enc, img, format: format, requested: own)
@@ -279,7 +294,7 @@ struct Jobs {
             notes.append("Saved as \(format.displayName) because this version of macOS can't save \(requested.displayName) images.")
         }
         if ImageEngine.frameCount(url) > 1 { notes.append("Only the first frame of the animation was kept.") }
-        if !format.isLossy && (enc.width != img.width || enc.height != img.height) {
+        if !format.isLossy && enc.width < img.width {
             notes.append("\(format.displayName) images can only be reduced by lowering their dimensions. To keep more detail, convert to JPEG.")
         }
         return notes.filter { !$0.isEmpty }.joined(separator: " ")
@@ -289,6 +304,14 @@ struct Jobs {
 
     func convert(_ inputs: [URL], to target: Target, under limit: Int?, combine: Bool) -> [JobResult] {
         let batch = inputs.count > 1
+        if minimum != nil && ImageFormat(name: target.rawValue) == nil {
+            return inputs.map {
+                var r = JobResult(input: $0)
+                r.status = .failed
+                r.note = "A minimum size applies only to images. Choose an image format such as JPEG, or set only a maximum."
+                return r
+            }
+        }
         let images = inputs.filter { FileKind(url: $0) == .image }
         if target == .pdf && combine && images.count > 1 {
             return [combineImages(images, under: limit)]
@@ -335,6 +358,11 @@ struct Jobs {
             r.note = (batch ? "Skipped. " : "") + "Already \(target == .pdf ? "a PDF document" : "in \(target.shortName) format")."
             return r
         }
+        if minimum != nil && ImageFormat(name: target.rawValue) == nil {
+            r.status = .failed
+            r.note = "A minimum size applies only to images. Choose an image format such as JPEG, or set only a maximum."
+            return r
+        }
         if kind == .image || kind == .pdf, let f = ImageFormat(name: target.rawValue), !f.canWrite {
             r.status = .failed
             r.note = "This version of macOS can't save \(f.displayName) images."
@@ -369,8 +397,8 @@ struct Jobs {
             case (.image, _):
                 guard let format = ImageFormat(name: target.rawValue) else { throw ConformError("This format is not supported.") }
                 let img = try ImageEngine.load(url)
-                if let limit {
-                    let enc = try ImageEngine.fit(img, as: format, under: limit)
+                if limit != nil || minimum != nil {
+                    let enc = try ImageEngine.fit(img, as: format, under: limit ?? Int.max, atLeast: minimum)
                     try enc.data.write(to: staged)
                     r.note = imageNotes(url, enc, img, format: format, requested: format)
                 } else {
@@ -393,8 +421,9 @@ struct Jobs {
                 for i in 0..<doc.pageCount {
                     guard let page = doc.page(at: i) else { continue }
                     let img = try PDFEngine.renderPage(page, dpi: pdfDPI)
-                    let data = try limit.map { try ImageEngine.fit(img, as: format, under: $0).data }
-                        ?? ImageEngine.encode(img, as: format, quality: 0.9)
+                    let data = limit != nil || minimum != nil
+                        ? try ImageEngine.fit(img, as: format, under: limit ?? Int.max, atLeast: minimum).data
+                        : try ImageEngine.encode(img, as: format, quality: 0.9)
                     let name = doc.pageCount > 1
                         ? safeFileName(stem: base(url), suffix: " \(i + 1)", ext: format.fileExtension)
                         : named(url, ext: format.fileExtension)

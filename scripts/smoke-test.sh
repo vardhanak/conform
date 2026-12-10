@@ -52,4 +52,11 @@ printf 'Name,Postal code,Card,Amount\r\n"Doe, Jane",00123,4111111111111111,1234.
 "$CF" convert "$T/table.csv" --to xlsx;                exists "$T/table.xlsx"
 "$CF" convert "$T/table.xlsx" --to csv --out "$T/back"; exists "$T/back/table.csv"
 grep -q '"Doe, Jane",00123,4111111111111111,1234.5' "$T/back/table.csv" && echo "ok    CSV round trip preserved values"
+
+# Size ranges: a small photo is enlarged into the range, never padded.
+sips -Z 120 -s format jpeg "$T/photo.jpg" --out "$T/thumb.jpg" >/dev/null
+"$CF" reduce "$T/thumb.jpg" --max 20KB-50KB
+size=$(stat -f%z "$T/thumb (20 KB – 50 KB).jpg")
+(( size >= 20000 && size <= 50000 )) || { echo "FAIL: range result is $size bytes"; exit 1 }
+echo "ok    enlarged into 20–50 KB ($size bytes)"
 echo "All tests passed."

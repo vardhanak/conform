@@ -5,8 +5,8 @@ Conform \(conformVersion)
 Reduce files to a size limit and convert between formats. All processing happens on this Mac.
 
 Usage:
-  conform reduce <file or folder>... --max <size> [--out <folder>]
-  conform convert <file or folder>... --to <format> [--max <size>] [--combine]
+  conform reduce <file or folder>... --max <size> [--min <size>] [--out <folder>]
+  conform convert <file or folder>... --to <format> [--max <size>] [--min <size>] [--combine]
                   [--replace | --keep-both] [--out <folder>]
   conform setup                  Add Conform to the Quick Actions menu in Finder
   conform uninstall              Remove Conform from the Quick Actions menu
@@ -16,7 +16,10 @@ Usage:
   conform formats                List supported conversions
 
 Options:
-  --max <size>      Maximum file size, for example 2MB, 500KB or "1.5 MB"
+  --max <size>      Maximum file size, for example 2MB, 500KB or "1.5 MB",
+                    or a range such as "20KB-50KB"
+  --min <size>      Minimum file size, for forms that set one. Images only: quality is
+                    raised first, then pixels are added if needed
   --to <format>     jpeg, png, heic, tiff, webp, pdf, docx, txt or html
   --combine         Combine several images into a single PDF
   --replace         Replace existing files with the same name (moved to the Trash)
@@ -32,11 +35,13 @@ Examples:
   conform reduce resume.pdf --max 2MB
   conform reduce ~/Desktop/Photos --max 200KB
   conform convert scan.png --to jpeg --max 100KB
+  conform reduce photo.jpg --max 20KB-50KB
   conform convert *.jpg --to pdf --combine --max 5MB
   conform convert notes.md --to docx
   conform convert letter.docx --to pdf
 
-Originals are never modified. Reduced files are saved as "name (under 2 MB).ext".
+Originals are never modified. Reduced files are saved as "name (under 2 MB).ext",
+or "name (20 KB – 50 KB).ext" for a range.
 Converted files keep the original name with the new extension.
 """
 
@@ -48,6 +53,7 @@ func fail(_ message: String) -> Never {
 struct Options {
     var files: [String] = []
     var max: Int?
+    var min: Int?
     var to: Target?
     var out: URL?
     var combine = false
@@ -67,8 +73,15 @@ func parseOptions(_ args: ArraySlice<String>) -> Options {
         switch a {
         case "--max", "-m", "--under":
             let v = value(a)
-            guard let n = Presets.load().resolve(v) else { fail("“\(v)” is not a valid size. Use a value such as 2MB or 500KB.") }
-            o.max = n
+            guard let r = Presets.load().resolve(v) else {
+                fail("“\(v)” is not a valid size. Use a value such as 2MB or 500KB, or a range such as 20KB-50KB.")
+            }
+            o.max = r.max
+            if let m = r.min { o.min = m }
+        case "--min":
+            let v = value(a)
+            guard let n = ByteSize.parse(v) else { fail("“\(v)” is not a valid size. Use a value such as 20KB.") }
+            o.min = n
         case "--to", "-t":
             let v = value(a)
             guard let t = Target(name: v) else {
@@ -115,9 +128,10 @@ switch args[1] {
 case "reduce", "fit", "shrink":
     let o = parseOptions(args.dropFirst(2))
     guard let limit = o.max else { fail("Specify a maximum size with --max, for example --max 2MB.") }
+    if let m = o.min, m >= limit { fail("The minimum size must be smaller than the maximum.") }
     let files = expandInputs(o.files)
     guard !files.isEmpty else { fail(o.files.isEmpty ? "No files specified." : "No supported files were found.") }
-    var jobs = Jobs(); jobs.outDir = o.out
+    var jobs = Jobs(); jobs.outDir = o.out; jobs.minimum = o.min
     exit(printResults(jobs.reduce(files, under: limit)))
 
 case "convert":
@@ -125,8 +139,9 @@ case "convert":
     guard let target = o.to else { fail("Specify a format with --to, for example --to pdf.") }
     let files = expandInputs(o.files)
     guard !files.isEmpty else { fail(o.files.isEmpty ? "No files specified." : "No supported files were found.") }
+    if let m = o.min, let x = o.max, m >= x { fail("The minimum size must be smaller than the maximum.") }
     var jobs = Jobs()
-    jobs.outDir = o.out; jobs.engine = o.engine; jobs.pdfDPI = o.dpi; jobs.conflict = o.conflict
+    jobs.outDir = o.out; jobs.engine = o.engine; jobs.pdfDPI = o.dpi; jobs.conflict = o.conflict; jobs.minimum = o.min
     exit(printResults(jobs.convert(files, to: target, under: o.max, combine: o.combine)))
 
 case "ui":
@@ -148,7 +163,9 @@ case "ui":
                            "Conform reduces images and PDF documents. To reduce another document, convert it to PDF and set a size limit.")
             exit(0)
         }
-        guard let limit = UI.askLimit(for: reducible) else { exit(0) }
+        guard let range = UI.askLimit(for: reducible) else { exit(0) }
+        let limit = range.max
+        jobs.minimum = range.min
         let progress = UI.Progress(total: reducible.count)
         for (i, f) in reducible.enumerated() {
             progress.update("Reducing", f, index: i)
@@ -158,6 +175,7 @@ case "ui":
         UI.showResults(results, .reduce)
     case "convert":
         guard let choice = UI.askConvert(for: files) else { exit(0) }
+        jobs.minimum = choice.limit?.min
         let existing = jobs.plannedOutputs(files, to: choice.target, combine: choice.combine)
             .filter { FileManager.default.fileExists(atPath: $0.path) }
         if !existing.isEmpty {
@@ -169,11 +187,11 @@ case "ui":
         let progress = UI.Progress(total: choice.combine ? 1 : files.count)
         if choice.combine {
             progress.update("Combining", files[0], index: 0)
-            results = jobs.convert(files, to: choice.target, under: choice.limit, combine: true)
+            results = jobs.convert(files, to: choice.target, under: choice.limit?.max, combine: true)
         } else {
             for (i, f) in files.enumerated() {
                 progress.update("Converting", f, index: i)
-                results.append(jobs.convertOne(f, to: choice.target, under: choice.limit, batch: files.count > 1))
+                results.append(jobs.convertOne(f, to: choice.target, under: choice.limit?.max, batch: files.count > 1))
             }
         }
         progress.close()
