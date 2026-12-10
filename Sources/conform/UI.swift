@@ -1,0 +1,254 @@
+import AppKit
+
+/// Native dialogs shown when Conform is started from Finder's Quick Actions menu.
+enum UI {
+    static func start() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        app.activate(ignoringOtherApps: true)
+    }
+
+    private static func present(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.level = .floating
+        return alert.runModal()
+    }
+
+    private static func icon(for files: [URL]) -> NSImage {
+        guard let first = files.first else { return NSImage(named: NSImage.applicationIconName) ?? NSImage() }
+        let image = NSWorkspace.shared.icon(forFile: first.path)
+        image.size = NSSize(width: 64, height: 64)
+        return image
+    }
+
+    private static func quoted(_ url: URL) -> String { "“\(url.lastPathComponent)”" }
+
+    private static func sizeField(_ presets: Presets, allowNone: Bool) -> NSComboBox {
+        let box = NSComboBox(frame: NSRect(x: 0, y: 0, width: 220, height: 26))
+        box.isEditable = true
+        box.completes = true
+        box.numberOfVisibleItems = 16
+        if allowNone { box.addItem(withObjectValue: noLimit) }
+        box.addItems(withObjectValues: presets.menuItems)
+        box.stringValue = allowNone ? noLimit : (presets.lastSize ?? "2 MB")
+        return box
+    }
+
+    private static let noLimit = "No limit"
+
+    /// Two-column form with right-aligned labels, as in macOS settings sheets.
+    private static func form(_ rows: [(String, NSView)]) -> NSView {
+        let grid = NSGridView(views: rows.map { label, control in
+            let l = NSTextField(labelWithString: label)
+            l.alignment = .right
+            return [l, control]
+        })
+        grid.column(at: 0).xPlacement = .trailing
+        grid.rowAlignment = .firstBaseline
+        grid.rowSpacing = 10
+        grid.columnSpacing = 8
+        grid.frame = NSRect(origin: .zero, size: grid.fittingSize)
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: max(320, grid.fittingSize.width), height: grid.fittingSize.height + 4))
+        grid.frame.origin = NSPoint(x: 0, y: 2)
+        container.addSubview(grid)
+        return container
+    }
+
+    private static func totalSize(_ files: [URL]) -> String {
+        ByteSize.format(files.reduce(0) { $0 + fileSize($1) })
+    }
+
+    static func showMessage(_ title: String, _ text: String, style: NSAlert.Style = .warning) {
+        let a = NSAlert()
+        a.alertStyle = style
+        a.messageText = title
+        a.informativeText = text
+        _ = present(a)
+    }
+
+    private static func invalidSize() {
+        showMessage("Enter a valid size.", "Use a value such as 2 MB, 500 KB or 1.5 MB.")
+    }
+
+    // MARK: Reduce
+
+    static func askLimit(for files: [URL]) -> Int? {
+        var presets = Presets.load()
+        var entered = presets.lastSize ?? "2 MB"
+        while true {
+            let a = NSAlert()
+            a.icon = icon(for: files)
+            a.messageText = "Reduce File Size"
+            a.informativeText = files.count == 1
+                ? "\(quoted(files[0])) is \(totalSize(files)). A reduced copy will be saved in the same folder. The original will not be changed."
+                : "\(files.count) items, \(totalSize(files)) in total. Reduced copies will be saved alongside the originals. The originals will not be changed."
+            let box = sizeField(presets, allowNone: false)
+            box.stringValue = entered
+            a.accessoryView = form([("Maximum size:", box)])
+            a.addButton(withTitle: "Reduce")
+            a.addButton(withTitle: "Cancel")
+            a.window.initialFirstResponder = box
+            guard present(a) == .alertFirstButtonReturn else { return nil }
+            entered = box.stringValue
+            guard let limit = presets.resolve(entered) else { invalidSize(); continue }
+            presets.lastSize = entered
+            presets.save()
+            return limit
+        }
+    }
+
+    // MARK: Convert
+
+    struct ConvertChoice { let target: Target; let limit: Int?; let combine: Bool }
+
+    static func askConvert(for files: [URL]) -> ConvertChoice? {
+        var targets: [Target] = []
+        for file in files {
+            for t in Target.available(for: file) where !targets.contains(t) { targets.append(t) }
+        }
+        targets.sort { Target.allCases.firstIndex(of: $0)! < Target.allCases.firstIndex(of: $1)! }
+        guard !targets.isEmpty else {
+            showMessage("These items can't be converted.",
+                        "Conform converts images, PDF documents, Word, RTF and OpenDocument files, and Markdown files.")
+            return nil
+        }
+        var presets = Presets.load()
+        var chosen = presets.lastTarget.flatMap { Target(name: $0) }
+        var sizeText = noLimit
+        let imageCount = files.filter { FileKind(url: $0) == .image }.count
+
+        while true {
+            let a = NSAlert()
+            a.icon = icon(for: files)
+            a.messageText = "Convert"
+            a.informativeText = files.count == 1
+                ? "The converted file will be saved in the same folder as \(quoted(files[0])), with the same name."
+                : "\(files.count) items selected. Converted files will be saved alongside the originals, with the same names."
+            let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 220, height: 26), pullsDown: false)
+            popup.addItems(withTitles: targets.map { $0.label })
+            if let c = chosen, let i = targets.firstIndex(of: c) { popup.selectItem(at: i) }
+            let box = sizeField(presets, allowNone: true)
+            box.stringValue = sizeText
+            var rows: [(String, NSView)] = [("Format:", popup), ("Size limit:", box)]
+            let combineCheck = NSButton(checkboxWithTitle: "Combine images into a single PDF", target: nil, action: nil)
+            combineCheck.state = .on
+            if imageCount > 1 && targets.contains(.pdf) { rows.append(("", combineCheck)) }
+            a.accessoryView = form(rows)
+            a.addButton(withTitle: "Convert")
+            a.addButton(withTitle: "Cancel")
+            guard present(a) == .alertFirstButtonReturn else { return nil }
+
+            let target = targets[popup.indexOfSelectedItem]
+            chosen = target
+            sizeText = box.stringValue.trimmingCharacters(in: .whitespaces)
+            var limit: Int? = nil
+            if !sizeText.isEmpty && sizeText.caseInsensitiveCompare(noLimit) != .orderedSame {
+                guard let l = presets.resolve(sizeText) else { invalidSize(); continue }
+                limit = l
+                presets.lastSize = sizeText
+            }
+            presets.lastTarget = target.rawValue
+            presets.save()
+            return ConvertChoice(target: target, limit: limit,
+                                 combine: target == .pdf && imageCount > 1 && combineCheck.state == .on)
+        }
+    }
+
+    /// Asks before overwriting, in the same terms Finder uses. Returns nil when the user stops.
+    static func askConflict(_ existing: [URL]) -> ConflictPolicy? {
+        let a = NSAlert()
+        a.alertStyle = .warning
+        if existing.count == 1 {
+            a.messageText = "An item named \(quoted(existing[0])) already exists in this location."
+            a.informativeText = "Do you want to replace it? The existing item will be moved to the Trash."
+        } else {
+            a.messageText = "\(existing.count) items with the same names already exist in this location."
+            a.informativeText = "Do you want to replace them? The existing items will be moved to the Trash."
+        }
+        a.addButton(withTitle: "Replace")
+        a.addButton(withTitle: "Keep Both")
+        a.addButton(withTitle: "Stop")
+        switch present(a) {
+        case .alertFirstButtonReturn: return .replace
+        case .alertSecondButtonReturn: return .keepBoth
+        default: return nil
+        }
+    }
+
+    // MARK: Progress and results
+
+    final class Progress {
+        private let panel: NSPanel
+        private let text: NSTextField
+        private let bar: NSProgressIndicator
+        private let total: Int
+
+        init(total: Int) {
+            self.total = total
+            panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 400, height: 86),
+                            styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.title = "Conform"
+            panel.level = .floating
+            text = NSTextField(labelWithString: "")
+            text.frame = NSRect(x: 20, y: 48, width: 360, height: 18)
+            text.lineBreakMode = .byTruncatingMiddle
+            bar = NSProgressIndicator(frame: NSRect(x: 20, y: 20, width: 360, height: 20))
+            bar.style = .bar
+            bar.usesThreadedAnimation = true
+            if total > 1 {
+                bar.isIndeterminate = false
+                bar.minValue = 0
+                bar.maxValue = Double(total)
+            } else {
+                bar.isIndeterminate = true
+                bar.startAnimation(nil)
+            }
+            panel.contentView?.addSubview(text)
+            panel.contentView?.addSubview(bar)
+            panel.center()
+            panel.orderFrontRegardless()
+        }
+
+        func update(_ verb: String, _ file: URL, index: Int) {
+            text.stringValue = total > 1
+                ? "\(verb) \(index + 1) of \(total): \(file.lastPathComponent)"
+                : "\(verb) “\(file.lastPathComponent)”…"
+            if total > 1 { bar.doubleValue = Double(index) }
+            panel.display()
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
+
+        func close() { panel.orderOut(nil) }
+    }
+
+    enum Operation { case reduce, convert }
+
+    static func showResults(_ results: [JobResult], _ op: Operation) {
+        let a = NSAlert()
+        let failed = results.filter { $0.status == .failed }
+        let done = results.filter { $0.status == .done }
+        let made = results.flatMap { $0.outputs }
+        let verb = op == .reduce ? "reduced" : "converted"
+
+        if failed.isEmpty && done.isEmpty {
+            a.messageText = "No changes were needed."
+        } else if failed.isEmpty {
+            a.messageText = results.count == 1 ? "\(quoted(results[0].input)) was \(verb)." : "\(done.count) files were \(verb)."
+        } else if failed.count == results.count {
+            a.messageText = results.count == 1 ? "\(quoted(results[0].input)) couldn't be \(verb)." : "The files couldn't be \(verb)."
+            a.alertStyle = .warning
+        } else {
+            a.messageText = "\(failed.count) of \(results.count) files couldn't be \(verb)."
+            a.alertStyle = .warning
+        }
+
+        var lines = results.map { results.count == 1 && $0.status == .failed ? $0.note : $0.summary }
+        if lines.count > 12 { lines = Array(lines.prefix(12)) + ["And \(results.count - 12) more."] }
+        a.informativeText = lines.joined(separator: "\n")
+        if !made.isEmpty { a.addButton(withTitle: "Show in Finder") }
+        a.addButton(withTitle: made.isEmpty ? "OK" : "Done")
+        if present(a) == .alertFirstButtonReturn && !made.isEmpty {
+            NSWorkspace.shared.activateFileViewerSelecting(made)
+        }
+    }
+}
