@@ -46,4 +46,10 @@ msg=$("$CF" convert "$T/nothing" --to pdf 2>&1 || true)
 echo "ok    empty folder reported"
 "$CF" convert "$T/latin1.md" --to html;               exists "$T/latin1.html"
 grep -q "Café" "$T/latin1.html" && echo "ok    Latin-1 Markdown decoded"
+
+# Spreadsheets: CSV → Excel → CSV keeps text that only looks numeric.
+printf 'Name,Postal code,Card,Amount\r\n"Doe, Jane",00123,4111111111111111,1234.5\r\n' > "$T/table.csv"
+"$CF" convert "$T/table.csv" --to xlsx;                exists "$T/table.xlsx"
+"$CF" convert "$T/table.xlsx" --to csv --out "$T/back"; exists "$T/back/table.csv"
+grep -q '"Doe, Jane",00123,4111111111111111,1234.5' "$T/back/table.csv" && echo "ok    CSV round trip preserved values"
 echo "All tests passed."

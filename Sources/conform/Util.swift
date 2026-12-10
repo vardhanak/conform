@@ -1,6 +1,6 @@
 import Foundation
 
-let conformVersion = "0.2.2"
+let conformVersion = "0.3.0"
 
 struct ConformError: Error, CustomStringConvertible {
     let description: String
@@ -51,11 +51,12 @@ enum ByteSize {
 // MARK: - Files
 
 enum FileKind {
-    case image, pdf, document, markdown, unsupported
+    case image, pdf, document, markdown, spreadsheet, unsupported
 
     static let imageExts: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "tif", "tiff", "webp", "gif", "bmp"]
     static let documentExts: Set<String> = ["docx", "doc", "rtf", "rtfd", "odt", "html", "htm", "txt"]
     static let markdownExts: Set<String> = ["md", "markdown", "mdown", "mkd"]
+    static let spreadsheetExts: Set<String> = ["csv", "tsv", "xlsx"]
 
     init(url: URL) {
         let ext = url.pathExtension.lowercased()
@@ -63,6 +64,7 @@ enum FileKind {
         else if ext == "pdf" { self = .pdf }
         else if FileKind.markdownExts.contains(ext) { self = .markdown }
         else if FileKind.documentExts.contains(ext) { self = .document }
+        else if FileKind.spreadsheetExts.contains(ext) { self = .spreadsheet }
         else { self = .unsupported }
     }
 }

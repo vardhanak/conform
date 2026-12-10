@@ -142,11 +142,17 @@ case "ui":
     var results: [JobResult] = []
     switch args[2] {
     case "reduce", "fit":
-        guard let limit = UI.askLimit(for: files) else { exit(0) }
-        let progress = UI.Progress(total: files.count)
-        for (i, f) in files.enumerated() {
+        let reducible = files.filter { [.image, .pdf].contains(FileKind(url: $0)) }
+        guard !reducible.isEmpty else {
+            UI.showMessage(files.count == 1 ? "“\(files[0].lastPathComponent)” can't be reduced." : "These items can't be reduced.",
+                           "Conform reduces images and PDF documents. To reduce another document, convert it to PDF and set a size limit.")
+            exit(0)
+        }
+        guard let limit = UI.askLimit(for: reducible) else { exit(0) }
+        let progress = UI.Progress(total: reducible.count)
+        for (i, f) in reducible.enumerated() {
             progress.update("Reducing", f, index: i)
-            results.append(jobs.reduceOne(f, under: limit, batch: files.count > 1))
+            results.append(jobs.reduceOne(f, under: limit, batch: reducible.count > 1))
         }
         progress.close()
         UI.showResults(results, .reduce)
@@ -210,14 +216,20 @@ case "presets":
         p.save()
         print(p.presets.count < before ? "Removed preset “\(args[3])”." : "No preset named “\(args[3])”.")
     } else {
-        let width = p.presets.map { $0.name.count }.max() ?? 0
-        for x in p.presets { print(x.name.padding(toLength: width + 2, withPad: " ", startingAt: 0) + x.size) }
-        print("\nPresets are stored in \(Presets.fileURL.path)")
+        if p.presets.isEmpty {
+            print("No saved presets. The size menu lists common sizes from 20 KB to 25 MB.")
+            print("To add one, for example: conform presets add \"Visa photo\" 240KB")
+        } else {
+            let width = p.presets.map { $0.name.count }.max() ?? 0
+            for x in p.presets { print(x.name.padding(toLength: width + 2, withPad: " ", startingAt: 0) + x.size) }
+            print("\nPresets are stored in \(Presets.fileURL.path)")
+        }
     }
 
 case "formats":
     let rows: [(String, FileKind)] = [("Images (JPEG, PNG, HEIC, WebP, TIFF, GIF, BMP)", .image), ("PDF documents", .pdf),
-                                       ("Word, RTF, OpenDocument, HTML and text files", .document), ("Markdown files", .markdown)]
+                                       ("Word, RTF, OpenDocument, HTML and text files", .document), ("Markdown files", .markdown),
+                                       ("CSV, TSV and Excel (.xlsx) files", .spreadsheet)]
     for (name, kind) in rows {
         print("\(name)\n  Convert to: \(Target.available(for: kind).map { $0.label }.joined(separator: ", "))")
     }

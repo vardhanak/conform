@@ -7,12 +7,14 @@ struct Presets: Codable {
     var lastSize: String?
     var lastTarget: String?
 
-    static let defaults = Presets(presets: [
-        Preset(name: "Email attachment", size: "20 MB"),
-        Preset(name: "Online application", size: "2 MB"),
-        Preset(name: "ID photo", size: "100 KB"),
-        Preset(name: "Signature", size: "20 KB"),
-    ], lastSize: "2 MB", lastTarget: nil)
+    /// No named presets out of the box: the common sizes cover them. Users can add their own
+    /// with `conform presets add`.
+    static let defaults = Presets(presets: [], lastSize: "2 MB", lastTarget: nil)
+
+    /// Named presets that earlier versions saved by default; removed when the file is read.
+    private static let formerDefaults: Set<String> = [
+        "Email attachment|20 MB", "Online application|2 MB", "ID photo|100 KB", "Signature|20 KB",
+    ]
 
     static let commonSizes = ["25 MB", "10 MB", "5 MB", "2 MB", "1 MB", "500 KB", "300 KB", "200 KB", "100 KB", "50 KB", "20 KB"]
 
@@ -23,7 +25,8 @@ struct Presets: Codable {
 
     static func load() -> Presets {
         guard let data = try? Data(contentsOf: fileURL),
-              let p = try? JSONDecoder().decode(Presets.self, from: data) else { return defaults }
+              var p = try? JSONDecoder().decode(Presets.self, from: data) else { return defaults }
+        p.presets.removeAll { formerDefaults.contains("\($0.name)|\($0.size)") }
         return p
     }
 

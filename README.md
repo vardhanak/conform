@@ -28,6 +28,8 @@ whether to replace it (the existing file is moved to the Trash) or keep both.
 | PDF documents | Yes | JPEG or PNG (one image per page), plain text |
 | Word (.docx, .doc), RTF, OpenDocument, HTML, text | Through PDF | PDF |
 | Markdown | Through PDF | PDF, Word (.docx), HTML |
+| CSV, TSV | No | Excel (.xlsx); TSV also to CSV |
+| Excel (.xlsx) | No | CSV (one file per sheet) |
 
 Several images can be combined into a single PDF.
 
@@ -104,6 +106,7 @@ make test     # run the test script against sample files
 | `DocEngine.swift` | Word and RTF to PDF, Markdown to PDF |
 | `Markdown.swift` | Markdown to HTML, using the parser included in macOS |
 | `DocxWriter.swift` | Markdown to Word |
+| `SheetEngine.swift` | CSV and TSV to Excel, Excel to CSV |
 | `Jobs.swift` | Runs reduce and convert jobs, checks results, handles name conflicts |
 | `UI.swift` | Dialogs shown from Finder |
 | `FinderSetup.swift` | Installs the Quick Actions in `~/Library/Services` |

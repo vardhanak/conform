@@ -78,7 +78,7 @@ enum UI {
             l.alignment = .right
             if control is NSComboBox || control is NSPopUpButton {
                 control.translatesAutoresizingMaskIntoConstraints = false
-                control.widthAnchor.constraint(equalToConstant: 220).isActive = true
+                control.widthAnchor.constraint(equalToConstant: 170).isActive = true
             }
             return [l, control]
         })
@@ -87,7 +87,7 @@ enum UI {
         grid.rowSpacing = 10
         grid.columnSpacing = 8
         grid.frame = NSRect(origin: .zero, size: grid.fittingSize)
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: max(320, grid.fittingSize.width), height: grid.fittingSize.height + 4))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: grid.fittingSize.width, height: grid.fittingSize.height + 4))
         grid.frame.origin = NSPoint(x: 0, y: 2)
         container.addSubview(grid)
         return container
@@ -119,8 +119,8 @@ enum UI {
             a.icon = icon(for: files)
             a.messageText = "Reduce File Size"
             a.informativeText = files.count == 1
-                ? "\(quoted(files[0])) is \(totalSize(files)). A reduced copy will be saved in the same folder. The original will not be changed."
-                : "\(files.count) items, \(totalSize(files)) in total. Reduced copies will be saved alongside the originals. The originals will not be changed."
+                ? "\(quoted(files[0])) is \(totalSize(files)). A reduced copy will be saved next to the original."
+                : "\(files.count) items, \(totalSize(files)) in total. Reduced copies will be saved next to the originals."
             let box = sizeField(presets, allowNone: false)
             box.stringValue = entered
             a.accessoryView = form([("Maximum size:", box)])
@@ -148,7 +148,7 @@ enum UI {
         targets.sort { Target.allCases.firstIndex(of: $0)! < Target.allCases.firstIndex(of: $1)! }
         guard !targets.isEmpty else {
             showMessage("These items can't be converted.",
-                        "Conform converts images, PDF documents, Word, RTF and OpenDocument files, and Markdown files.")
+                        "Conform converts images, PDF documents, Word and text documents, Markdown, CSV and Excel files.")
             return nil
         }
         var presets = Presets.load()
@@ -161,8 +161,8 @@ enum UI {
             a.icon = icon(for: files)
             a.messageText = "Convert"
             a.informativeText = files.count == 1
-                ? "The converted file will be saved in the same folder as \(quoted(files[0])), with the same name."
-                : "\(files.count) items selected. Converted files will be saved alongside the originals, with the same names."
+                ? "The converted file will be saved next to \(quoted(files[0])), with the same name."
+                : "\(files.count) items selected. Converted files will be saved next to the originals."
             let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 220, height: 26), pullsDown: false)
             popup.addItems(withTitles: targets.map { $0.label })
             if let c = chosen, let i = targets.firstIndex(of: c) { popup.selectItem(at: i) }

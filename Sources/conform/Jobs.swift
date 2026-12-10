@@ -46,7 +46,7 @@ struct JobResult {
 
 /// Conversion targets, as shown in the Convert dialog and accepted by `--to`.
 enum Target: String, CaseIterable {
-    case jpeg, png, heic, tiff, webp, pdf, docx, txt, html
+    case jpeg, png, heic, tiff, webp, pdf, docx, xlsx, csv, txt, html
 
     var label: String {
         switch self {
@@ -57,6 +57,8 @@ enum Target: String, CaseIterable {
         case .webp: return "WebP Image"
         case .pdf: return "PDF Document"
         case .docx: return "Word Document (.docx)"
+        case .xlsx: return "Excel Workbook (.xlsx)"
+        case .csv: return "CSV (Comma-Separated)"
         case .txt: return "Plain Text"
         case .html: return "Web Page (.html)"
         }
@@ -72,6 +74,8 @@ enum Target: String, CaseIterable {
         case .webp: return "WebP"
         case .pdf: return "PDF"
         case .docx: return "Word"
+        case .xlsx: return "Excel"
+        case .csv: return "CSV"
         case .txt: return "plain text"
         case .html: return "HTML"
         }
@@ -88,6 +92,7 @@ enum Target: String, CaseIterable {
         switch name.lowercased() {
         case "jpg", "jpeg": self = .jpeg
         case "word", "docx": self = .docx
+        case "excel", "xlsx": self = .xlsx
         case "text", "txt": self = .txt
         case "htm", "html": self = .html
         case "tif", "tiff": self = .tiff
@@ -107,6 +112,7 @@ enum Target: String, CaseIterable {
         case .pdf: return [.jpeg, .png, .txt]
         case .document: return [.pdf]
         case .markdown: return [.pdf, .docx, .html]
+        case .spreadsheet: return [.xlsx, .csv]
         case .unsupported: return []
         }
     }
@@ -114,7 +120,9 @@ enum Target: String, CaseIterable {
     /// Targets for one file, leaving out the format it is already in.
     static func available(for url: URL) -> [Target] {
         let own = ImageFormat(name: url.pathExtension)
+        let ext = url.pathExtension.lowercased()
         return available(for: FileKind(url: url)).filter { t in
+            if t.fileExtension == ext { return false }
             guard let own, let f = ImageFormat(name: t.rawValue) else { return true }
             return f != own
         }
@@ -217,12 +225,18 @@ struct Jobs {
         var r = JobResult(input: url)
         r.originalSize = fileSize(url)
         let kind = FileKind(url: url)
-        if kind == .document || kind == .markdown || kind == .unsupported {
+        if kind != .image && kind != .pdf {
             r.status = batch ? .skipped : .failed
-            r.note = kind == .unsupported
-                ? (batch ? "Skipped. This file type is not supported." : "This file type is not supported.")
-                : (batch ? "Skipped. Documents can be reduced by converting them to PDF with a size limit."
-                         : "Documents can't be reduced directly. Use Convert, choose PDF, and set a size limit.")
+            switch kind {
+            case .document, .markdown:
+                r.note = batch ? "Skipped. Documents can be reduced by converting them to PDF with a size limit."
+                               : "Documents can't be reduced directly. Use Convert, choose PDF, and set a size limit."
+            case .spreadsheet:
+                r.note = batch ? "Skipped. Spreadsheets can't be reduced."
+                               : "Spreadsheets can't be reduced. Conform reduces images and PDF documents."
+            default:
+                r.note = batch ? "Skipped. This file type is not supported." : "This file type is not supported."
+            }
             return r
         }
         do {
@@ -402,11 +416,36 @@ struct Jobs {
             case (.markdown, .html):
                 try DocEngine.markdownToHTMLFile(url, to: staged)
 
+            case (.spreadsheet, .xlsx):
+                let table = try SheetEngine.readDelimited(url)
+                try SheetEngine.writeXLSX(table, sheetName: base(url), to: staged)
+
+            case (.spreadsheet, .csv) where url.pathExtension.lowercased() == "xlsx":
+                let sheets = try SheetEngine.readXLSX(url).filter { !$0.table.isEmpty }
+                guard !sheets.isEmpty else { throw ConformError("This workbook contains no data.") }
+                if sheets.count == 1 {
+                    try SheetEngine.writeCSV(sheets[0].table, to: staged)
+                } else {
+                    let dir = stage.appendingPathComponent(named(url, ext: ""))
+                    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                    for sheet in sheets {
+                        let clean = sheet.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+                        try SheetEngine.writeCSV(sheet.table, to: dir.appendingPathComponent(
+                            safeFileName(stem: base(url), suffix: " - " + clean, ext: "csv")))
+                    }
+                    stagedItem = dir
+                    r.note = "\(sheets.count) sheets, one file each. CSV files hold one sheet."
+                }
+
+            case (.spreadsheet, .csv):
+                try SheetEngine.writeCSV(try SheetEngine.readDelimited(url), to: staged)
+
             default:
                 throw ConformError("This conversion is not supported.")
             }
 
-            if target != .docx && target != .html && target != .txt { try checkLimit([stagedItem], limit) }
+            let limitable = ![.docx, .html, .txt, .xlsx, .csv].contains(target)
+            if limitable { try checkLimit([stagedItem], limit) }
             let final = try commit(stagedItem, to: folder(for: url).appendingPathComponent(stagedItem.lastPathComponent),
                                    policy: conflict, protecting: url)
             var isDir: ObjCBool = false
@@ -416,9 +455,10 @@ struct Jobs {
             } else {
                 r.outputs = [final]
             }
-            if let limit, target == .docx, let out = r.outputs.first, fileSize(out) > limit {
-                r.note = (r.note.isEmpty ? "" : r.note + " ")
-                    + "Word documents can't be reduced to a size limit. Convert to PDF to apply one."
+            if let limit, !limitable, let out = r.outputs.first, fileSize(out) > limit {
+                r.note = (r.note.isEmpty ? "" : r.note + " ") + (target == .docx
+                    ? "Word documents can't be reduced to a size limit. Convert to PDF to apply one."
+                    : "The size limit applies only to images and PDF documents.")
             }
         } catch {
             r.status = .failed
